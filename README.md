@@ -14,8 +14,6 @@
 
 A lightweight Windows desktop application (**C# / .NET 10 / WPF**) for offline text-to-speech playback into any game's voice chat, Discord, or OBS. Neural speech synthesis runs locally on your GPU (**NVIDIA CUDA**) or CPU via an isolated Python sidecar worker (**Silero Models**).
 
----
-
 ## Features
 
 - **Borderless In-Game Overlay (`Alt + T`):** translucent `Topmost` bar that captures your active game window (`GetForegroundWindow`) and restores focus immediately (`SetForegroundWindow`) upon submitting a phrase or pressing `Esc` — *Borderless Windowed* games never minimize.
@@ -32,8 +30,6 @@ A lightweight Windows desktop application (**C# / .NET 10 / WPF**) for offline t
 - **Interactive `? Help` Spotlight (`F1`):** dims the Settings window with a spotlight cutout around each field, clickable numbered pins, and guided callout cards.
 - **Bilingual UI (`EN / RU`):** selected during initial setup in `setup.bat` (also configuring default TTS model and starter presets) and switchable live at any time in Settings.
 
----
-
 ## Requirements
 
 - **Windows 10 / 11** (x64)
@@ -41,8 +37,6 @@ A lightweight Windows desktop application (**C# / .NET 10 / WPF**) for offline t
 - **[VB-Audio Virtual Cable](https://vb-audio.com/Cable/)** *(recommended so games receive TTS as a microphone input)*
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)** *(required **only** when building from source; prebuilt GitHub Releases bundles do not require installing .NET)*
 - **NVIDIA CUDA-capable GPU** *(optional; automatically falls back to CPU if CUDA is unavailable)*
-
----
 
 ## Installation & Quick Start
 
@@ -65,8 +59,6 @@ A lightweight Windows desktop application (**C# / .NET 10 / WPF**) for offline t
    > ```
 5. Launch **`Anti-Silence.lnk`**. The app stays minimized in the system tray.
 
----
-
 ## Automatic Dependency Checks in `setup.bat` / `setup.ps1`
 
 The setup script validates prerequisites before installing and provides guided errors/warnings when anything is missing:
@@ -76,8 +68,6 @@ The setup script validates prerequisites before installing and provides guided e
 
 ### Tip: Avoiding Echo
 If you use **NVIDIA Broadcast** (or similar noise-cancellation software), select your hardware microphone directly under **Audio & VB-CABLE → Physical Microphone** (rather than NVIDIA Broadcast's virtual mic), and ensure Windows *"Listen to this device"* is disabled to prevent an audio loop through `CABLE Output`.
-
----
 
 ## Default Hotkeys
 
@@ -91,8 +81,6 @@ If you use **NVIDIA Broadcast** (or similar noise-cancellation software), select
 | Interactive visual help in Settings | `F1` |
 
 All hotkeys, presets, WASAPI devices, volumes, latency, and Push-to-Talk timings can be configured in Settings (**Right-click tray icon → Settings...** or click **`⚙ Menu`** in the overlay). Pop-out toast notifications appear on startup and when closing Settings to remind you where to find Settings and that closing Settings keeps the app running in the tray; to quit completely, **Right-click the tray icon → Exit**. Run **[reset-settings.bat](reset-settings.bat)** at any time to restore factory defaults.
-
----
 
 ## Project Structure
 
