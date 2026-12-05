@@ -1,0 +1,5 @@
+# Install PyTorch with CUDA 12.8 via:
+# pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch>=2.6.0
+numpy>=1.26.0
+scipy>=1.13.0

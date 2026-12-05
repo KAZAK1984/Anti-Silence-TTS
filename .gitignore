@@ -1,0 +1,17 @@
+# Build artifacts
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.lnk
+
+# Python worker environment and models
+worker/.venv/
+worker/__pycache__/
+worker/models/*.pt
+!worker/models/.gitkeep
+
+# Local user settings overrides if desired
+# appsettings.json
+# presets.json

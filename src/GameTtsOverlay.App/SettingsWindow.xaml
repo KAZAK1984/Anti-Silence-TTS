@@ -1,0 +1,785 @@
+<Window x:Class="GameTtsOverlay.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{DynamicResource Loc.Settings.WindowTitle}"
+        Icon="pack://application:,,,/Assets/app.ico"
+        Width="780"
+        Height="630"
+        MinWidth="720"
+        MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        Background="#121620"
+        Foreground="#DCE5F2"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        SizeChanged="Window_SizeChanged"
+        Closing="Window_Closing">
+
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#1E2534" />
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="CaretBrush" Value="#4DA6FF" />
+            <Setter Property="BorderBrush" Value="#364156" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#253044" />
+            <Setter Property="Foreground" Value="#E2E8F0" />
+            <Setter Property="BorderBrush" Value="#3D4C68" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BtnBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="BorderBrush" Value="#60A5FA" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark TabItem style -->
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="#94A3B8" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="TabBorder"
+                                Background="#151A26"
+                                BorderBrush="#2C3548"
+                                BorderThickness="1,1,1,0"
+                                CornerRadius="6,6,0,0"
+                                Padding="14,7"
+                                Margin="0,0,4,0">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#E2E8F0" />
+                                <Setter TargetName="TabBorder" Property="Background" Value="#1D2536" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="#F8FAFC" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter TargetName="TabBorder" Property="Background" Value="#232E45" />
+                                <Setter TargetName="TabBorder" Property="BorderBrush" Value="#3B82F6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark ComboBoxItem style -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="9,6" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="ItemBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}"
+                                Margin="2,1">
+                            <ContentPresenter TextElement.Foreground="#F1F5F9" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background" Value="#283652" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background" Value="#283652" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background" Value="#2563EB" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Full Dark ComboBox template -->
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#F1F5F9" />
+            <Setter Property="Background" Value="#1E2534" />
+            <Setter Property="BorderBrush" Value="#364156" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="ToggleButton"
+                                          Focusable="False"
+                                          ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="ChromeBorder"
+                                                Background="#1E2534"
+                                                BorderBrush="#364156"
+                                                BorderThickness="1"
+                                                CornerRadius="6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="28" />
+                                                </Grid.ColumnDefinitions>
+                                                <Path Grid.Column="1"
+                                                      Data="M 0 0 L 4 4 L 8 0"
+                                                      Stroke="#94A3B8"
+                                                      StrokeThickness="1.6"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="ChromeBorder" Property="BorderBrush" Value="#4DA6FF" />
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="ChromeBorder" Property="BorderBrush" Value="#3B82F6" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+
+                            <ContentPresenter x:Name="ContentSite"
+                                              IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                              ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"
+                                              TextElement.Foreground="#F1F5F9"
+                                              Margin="10,5,30,5"
+                                              VerticalAlignment="Center"
+                                              HorizontalAlignment="Left" />
+
+                            <TextBox x:Name="PART_EditableTextBox"
+                                     Visibility="Hidden"
+                                     IsReadOnly="{TemplateBinding IsReadOnly}"
+                                     Background="Transparent"
+                                     Foreground="#F1F5F9"
+                                     CaretBrush="#4DA6FF"
+                                     BorderThickness="0"
+                                     Padding="0"
+                                     Margin="10,5,30,5"
+                                     VerticalAlignment="Center"
+                                     HorizontalAlignment="Stretch"
+                                     Focusable="True" />
+
+                            <Popup x:Name="PART_Popup"
+                                   Placement="Bottom"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   PopupAnimation="Slide">
+                                <Border x:Name="DropDownBorder"
+                                        MinWidth="{TemplateBinding ActualWidth}"
+                                        MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                        Background="#181F2E"
+                                        BorderBrush="#3B82F6"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="3"
+                                        Margin="0,3,0,0">
+                                    <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEditable" Value="True">
+                                <Setter Property="IsTabStop" Value="False" />
+                                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="ContentSite" Property="Visibility" Value="Hidden" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <!-- Main Settings Content -->
+        <Grid Margin="14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0">
+                <TabControl x:Name="MainTabControl"
+                            Background="#171C28"
+                            BorderBrush="#2C3548"
+                            Foreground="#E2E8F0"
+                            SelectionChanged="MainTabControl_SelectionChanged">
+                    <!-- Tab 1: Voice & TTS -->
+                    <TabItem Header="{DynamicResource Loc.Settings.Tab.Voice}">
+                        <ScrollViewer x:Name="Tab0Scroll" VerticalScrollBarVisibility="Auto" Padding="14">
+                            <StackPanel>
+                                <StackPanel x:Name="ProviderSection" Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Loc.Settings.ProviderLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="ProviderCombo" SelectionChanged="ProviderCombo_SelectionChanged" />
+                                </StackPanel>
+
+                                <Border x:Name="ProviderStubBanner"
+                                        Visibility="Collapsed"
+                                        Background="#3B2314"
+                                        BorderBrush="#F59E0B"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="10,7"
+                                        Margin="0,0,0,8">
+                                    <TextBlock Text="{DynamicResource Loc.Settings.ProviderStubWarning}"
+                                               Foreground="#FCD34D"
+                                               TextWrapping="Wrap" />
+                                </Border>
+
+                                <!-- Provider Details Card (Quality, Speed, PC Resources) -->
+                                <Border x:Name="ProviderAboutBox"
+                                        Background="#182030"
+                                        BorderBrush="#2C3952"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Padding="11,9"
+                                        Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.ProviderAboutTitle}"
+                                                   Foreground="#7CC4FF"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="12.5"
+                                                   Margin="0,0,0,5" />
+
+                                        <Grid Margin="0,0,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="105" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.ProviderMetricQuality}" Foreground="#94A3B8" FontSize="12.5" />
+                                            <TextBlock x:Name="ProviderQualityText" Grid.Column="1" Foreground="#E2E8F0" FontSize="12.5" TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="105" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.ProviderMetricSpeed}" Foreground="#94A3B8" FontSize="12.5" />
+                                            <TextBlock x:Name="ProviderSpeedText" Grid.Column="1" Foreground="#E2E8F0" FontSize="12.5" TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="105" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.ProviderMetricResources}" Foreground="#94A3B8" FontSize="12.5" />
+                                            <TextBlock x:Name="ProviderResourcesText" Grid.Column="1" Foreground="#E2E8F0" FontSize="12.5" TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <TextBlock x:Name="ProviderSummaryText"
+                                                   Foreground="#9FB0C9"
+                                                   FontSize="12"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Grid Margin="0,4,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="160" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel x:Name="LanguageSection" Grid.Column="0">
+                                        <TextBlock Text="{DynamicResource Loc.Settings.LanguageLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="LanguageCombo" SelectionChanged="LanguageCombo_SelectionChanged" />
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="SpeakerSection" Grid.Column="2">
+                                        <TextBlock Text="{DynamicResource Loc.Settings.SpeakerLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="SpeakerCombo" IsEditable="True" />
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="SampleRateSection" Grid.Column="4">
+                                        <TextBlock Text="{DynamicResource Loc.Settings.SampleRateLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="SampleRateCombo" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <CheckBox x:Name="NormalizeTextCheck"
+                                          Content="{DynamicResource Loc.Settings.NormalizeCheck}"
+                                          Margin="0,4,0,12" />
+
+                                <Border x:Name="WorkerStatusBorder"
+                                        Background="#1D2433"
+                                        BorderBrush="#2E3A52"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.WorkerBoxTitle}" FontWeight="SemiBold" Margin="0,0,0,6" />
+                                        <TextBlock x:Name="WorkerStatusText" Text="..." Foreground="#93C5FD" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="TestVoiceButton" Content="{DynamicResource Loc.Settings.TestVoiceButton}" Click="TestVoiceButton_Click" Margin="0,0,8,0" Background="#2563EB" BorderBrush="#3B82F6" />
+                                            <Button x:Name="RestartWorkerButton" Content="{DynamicResource Loc.Settings.RestartWorkerButton}" Click="RestartWorkerButton_Click" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- Tab 2: Audio & VB-CABLE -->
+                    <TabItem Header="{DynamicResource Loc.Settings.Tab.Audio}">
+                        <ScrollViewer x:Name="Tab1Scroll" VerticalScrollBarVisibility="Auto" Padding="14">
+                            <StackPanel>
+                                <Border x:Name="VbCableBanner"
+                                        Background="#1E293B"
+                                        BorderBrush="#38BDF8"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="10,8"
+                                        Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock x:Name="VbCableStatusText" Text="..." TextWrapping="Wrap" />
+                                        <TextBlock Margin="0,4,0,0">
+                                            <Hyperlink Foreground="#60A5FA" NavigateUri="https://vb-audio.com/Cable/" RequestNavigate="Hyperlink_RequestNavigate">
+                                                <Run Text="{DynamicResource Loc.Settings.VbDownloadLink}" />
+                                            </Hyperlink>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{DynamicResource Loc.Settings.AudioSectionTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Content="{DynamicResource Loc.Settings.RefreshDevices}" Click="RefreshAudioDevices_Click" />
+                                </Grid>
+
+                                <StackPanel x:Name="MicDeviceSection" Margin="0,0,0,10">
+                                    <TextBlock Text="{DynamicResource Loc.Settings.MicLabel}" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="MicDeviceCombo" />
+                                </StackPanel>
+
+                                <StackPanel x:Name="CableDeviceSection" Margin="0,0,0,10">
+                                    <TextBlock Text="{DynamicResource Loc.Settings.CableLabel}" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="CableDeviceCombo" />
+                                </StackPanel>
+
+                                <StackPanel x:Name="MonitorDeviceSection" Margin="0,0,0,12">
+                                    <TextBlock Text="{DynamicResource Loc.Settings.MonitorLabel}" Margin="0,0,0,4" />
+                                    <ComboBox x:Name="MonitorDeviceCombo" />
+                                </StackPanel>
+
+                                <CheckBox x:Name="MicPassthroughCheck" Content="{DynamicResource Loc.Settings.MicPassthroughCheck}" Margin="0,0,0,6" />
+                                <CheckBox x:Name="SelfMonitorCheck" Content="{DynamicResource Loc.Settings.SelfMonitorCheck}" Margin="0,0,0,12" />
+
+                                <StackPanel x:Name="VolumeSlidersSection" Margin="0,0,0,10">
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="48" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.MicVolumeLabel}" VerticalAlignment="Center" />
+                                        <Slider x:Name="MicVolumeSlider" Grid.Column="1" Minimum="0" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="VolumeSlider_ValueChanged" />
+                                        <TextBlock x:Name="MicVolumeText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="48" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.TtsVolumeLabel}" VerticalAlignment="Center" />
+                                        <Slider x:Name="TtsVolumeSlider" Grid.Column="1" Minimum="0" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="VolumeSlider_ValueChanged" />
+                                        <TextBlock x:Name="TtsVolumeText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="210" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="48" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.MonitorVolumeLabel}" VerticalAlignment="Center" />
+                                        <Slider x:Name="MonitorVolumeSlider" Grid.Column="1" Minimum="0" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="VolumeSlider_ValueChanged" />
+                                        <TextBlock x:Name="MonitorVolumeText" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <StackPanel x:Name="LatencySection" Orientation="Horizontal">
+                                    <TextBlock Text="{DynamicResource Loc.Settings.LatencyLabel}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBox x:Name="LatencyBox" Width="70" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- Tab 3: PTT & Hotkeys -->
+                    <TabItem Header="{DynamicResource Loc.Settings.Tab.Hotkeys}">
+                        <ScrollViewer x:Name="Tab2Scroll" VerticalScrollBarVisibility="Auto" Padding="14">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource Loc.Settings.GlobalHotkeysTitle}" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+                                <Grid x:Name="OverlayHotkeyRow" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="220" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{DynamicResource Loc.Settings.OverlayHotkeyLabel}" VerticalAlignment="Center" />
+                                    <Button x:Name="OverlayHotkeyButton" Grid.Column="1" Click="CaptureOverlayHotkey_Click" />
+                                </Grid>
+
+                                <Grid x:Name="StopHotkeyRow" Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="220" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{DynamicResource Loc.Settings.StopHotkeyLabel}" VerticalAlignment="Center" />
+                                    <Button x:Name="StopHotkeyButton" Grid.Column="1" Click="CaptureStopHotkey_Click" />
+                                </Grid>
+
+                                <CheckBox x:Name="GlobalPresetHotkeysCheck"
+                                          Content="{DynamicResource Loc.Settings.GlobalPresetHotkeysCheck}"
+                                          Margin="0,2,0,14" />
+
+                                <Separator Background="#2C3548" Margin="0,0,0,14" />
+
+                                <TextBlock Text="{DynamicResource Loc.Settings.PttSectionTitle}" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                <CheckBox x:Name="PttEnabledCheck" Content="{DynamicResource Loc.Settings.PttEnabledCheck}" Margin="0,0,0,10" />
+
+                                <Grid x:Name="PttKeyRow" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="220" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{DynamicResource Loc.Settings.PttKeyLabel}" VerticalAlignment="Center" />
+                                    <Button x:Name="PttKeyButton" Grid.Column="1" Click="CapturePttKey_Click" />
+                                </Grid>
+
+                                <StackPanel x:Name="PttDelaysSection">
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="260" />
+                                            <ColumnDefinition Width="90" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.PttPreDelayLabel}" VerticalAlignment="Center" />
+                                        <TextBox x:Name="PttPreDelayBox" Grid.Column="1" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="260" />
+                                            <ColumnDefinition Width="90" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.PttPostDelayLabel}" VerticalAlignment="Center" />
+                                        <TextBox x:Name="PttPostDelayBox" Grid.Column="1" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+
+                    <!-- Tab 4: Presets -->
+                    <TabItem Header="{DynamicResource Loc.Settings.Tab.Presets}">
+                        <Grid Margin="14">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Text="{DynamicResource Loc.Settings.PresetsHint}" Margin="0,0,0,8" />
+
+                            <ListBox x:Name="PresetsEditorList"
+                                     Grid.Row="1"
+                                     Background="#121620"
+                                     BorderBrush="#2C3548"
+                                     Foreground="#E2E8F0"
+                                     MouseDoubleClick="PresetsEditorList_MouseDoubleClick"
+                                     SelectionChanged="PresetsEditorList_SelectionChanged">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Margin="2">
+                                            <Border Background="#263146" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" MinWidth="68">
+                                                <TextBlock Text="{Binding HotkeyDisplay}" Foreground="#7CC4FF" FontSize="12" HorizontalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <Border x:Name="PresetEditBorder" Grid.Row="2" Background="#1D2433" BorderBrush="#2E3A52" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="80" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.PresetPhraseLabel}" VerticalAlignment="Center" />
+                                        <Grid Grid.Column="1">
+                                            <TextBox x:Name="PresetTextBox" Padding="8,5,8,7" TextChanged="PresetTextBox_TextChanged" />
+                                            <Canvas x:Name="PresetSpellCheckCanvas" IsHitTestVisible="False" ClipToBounds="True" />
+                                        </Grid>
+                                    </Grid>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="80" />
+                                            <ColumnDefinition Width="170" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.PresetHotkeyLabel}" VerticalAlignment="Center" />
+                                        <Button x:Name="PresetHotkeyButton" Grid.Column="1" Content="—" Click="CapturePresetHotkey_Click" />
+                                        <Button Grid.Column="2" Content="{DynamicResource Loc.Common.Clear}" Click="ClearPresetHotkey_Click" Margin="6,0,0,0" />
+
+                                        <StackPanel Grid.Column="4" Orientation="Horizontal">
+                                            <Button x:Name="PlayPresetButton" Content="{DynamicResource Loc.Settings.PlayPreset}" Click="PlayPreset_Click" Margin="0,0,6,0" Background="#2563EB" BorderBrush="#3B82F6" />
+                                            <Button Content="{DynamicResource Loc.Common.Add}" Click="AddPreset_Click" Margin="0,0,6,0" />
+                                            <Button Content="{DynamicResource Loc.Common.Delete}" Click="DeletePreset_Click" Margin="0,0,6,0" />
+                                            <Button Content="{DynamicResource Loc.Common.Reset}" Click="ResetPresets_Click" />
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </TabItem>
+                </TabControl>
+
+                <!-- Top-right UI Language Switcher + Help Button aligned with tab bar -->
+                <StackPanel Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,1,2,0">
+                    <TextBlock Text="{DynamicResource Loc.Settings.UiLangLabel}"
+                               Foreground="#94A3B8"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <ComboBox x:Name="UiLanguageCombo"
+                              Width="72"
+                              MinHeight="28"
+                              Margin="0,0,8,0"
+                              SelectionChanged="UiLanguageCombo_SelectionChanged" />
+                    <Button x:Name="HelpButton"
+                            Content="{DynamicResource Loc.Settings.HelpButton}"
+                            Padding="12,5"
+                            Background="#1A3352"
+                            BorderBrush="#38BDF8"
+                            Foreground="#E0F2FE"
+                            FontWeight="SemiBold"
+                            ToolTip="{DynamicResource Loc.Settings.HelpTooltip}"
+                            Click="HelpButton_Click" />
+                </StackPanel>
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="SaveHintText" Foreground="#94A3B8" VerticalAlignment="Center" Text="{DynamicResource Loc.Settings.SaveHint}" />
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Content="{DynamicResource Loc.Common.Cancel}" Click="CancelButton_Click" Margin="0,0,8,0" MinWidth="95" />
+                    <Button Content="{DynamicResource Loc.Common.Save}" Click="SaveButton_Click" Background="#2563EB" BorderBrush="#3B82F6" FontWeight="SemiBold" MinWidth="115" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Interactive Spotlight Help Overlay -->
+        <Grid x:Name="HelpOverlayRoot"
+              Visibility="Collapsed"
+              UseLayoutRounding="True"
+              SnapsToDevicePixels="True"
+              TextOptions.TextFormattingMode="Display"
+              TextOptions.TextRenderingMode="ClearType">
+            <Canvas x:Name="HelpCanvas" ClipToBounds="True">
+                <!-- Dimmed backdrop with Spotlight Cutout around active control -->
+                <Path x:Name="HelpDimPath" Fill="#DC070A12" />
+
+                <!-- Crisp vector highlight frame (no shader Effect over the spotlighted control) -->
+                <Border x:Name="HelpHighlightBorder"
+                        BorderBrush="#4538BDF8"
+                        BorderThickness="4"
+                        CornerRadius="10"
+                        Background="Transparent"
+                        IsHitTestVisible="False">
+                    <Border BorderBrush="#38BDF8"
+                            BorderThickness="2"
+                            CornerRadius="7"
+                            Background="Transparent" />
+                </Border>
+
+                <!-- Pointer connector line + anchor dot -->
+                <Line x:Name="HelpLeaderLine"
+                      Stroke="#38BDF8"
+                      StrokeThickness="2"
+                      StrokeDashArray="4 2"
+                      IsHitTestVisible="False" />
+                <Ellipse x:Name="HelpLeaderDot"
+                         Width="10"
+                         Height="10"
+                         Fill="#38BDF8"
+                         IsHitTestVisible="False" />
+
+                <!-- Clickable numbered pins for all items in the current tab -->
+                <Canvas x:Name="HelpPinsCanvas" />
+
+                <!-- Explanation Card: shadow isolated on sibling background Border so text renders with native ClearType -->
+                <Grid x:Name="HelpCard"
+                      Width="430"
+                      UseLayoutRounding="True"
+                      SnapsToDevicePixels="True">
+                    <Border Background="#FA151D2C"
+                            CornerRadius="10"
+                            IsHitTestVisible="False">
+                        <Border.Effect>
+                            <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="4" Opacity="0.7" />
+                        </Border.Effect>
+                    </Border>
+
+                    <Border Background="#FA151D2C"
+                            BorderBrush="#38BDF8"
+                            BorderThickness="1.5"
+                            CornerRadius="10"
+                            Padding="14">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="HelpStepBadge"
+                                           Text="..."
+                                           Foreground="#38BDF8"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="1"
+                                        Content="{DynamicResource Loc.Help.CloseButton}"
+                                        Padding="8,3"
+                                        FontSize="11.5"
+                                        Background="#263146"
+                                        BorderBrush="#475569"
+                                        Click="CloseHelp_Click" />
+                            </Grid>
+
+                            <TextBlock x:Name="HelpTitleText"
+                                       Text="..."
+                                       Foreground="#F8FAFC"
+                                       FontSize="15"
+                                       FontWeight="Bold"
+                                       Margin="0,0,0,6" />
+
+                            <TextBlock x:Name="HelpBodyText"
+                                       Text="..."
+                                       Foreground="#DCE5F2"
+                                       FontSize="13"
+                                       LineHeight="19"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,12" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button x:Name="HelpPrevButton"
+                                        Grid.Column="0"
+                                        Content="{DynamicResource Loc.Help.PrevButton}"
+                                        Padding="10,5"
+                                        Margin="0,0,6,0"
+                                        Click="HelpPrev_Click" />
+
+                                <Button x:Name="HelpNextButton"
+                                        Grid.Column="1"
+                                        Content="{DynamicResource Loc.Help.NextButton}"
+                                        Padding="12,5"
+                                        Background="#0284C7"
+                                        BorderBrush="#38BDF8"
+                                        FontWeight="SemiBold"
+                                        Click="HelpNext_Click" />
+
+                                <Button x:Name="HelpNextTabButton"
+                                        Grid.Column="3"
+                                        Content="{DynamicResource Loc.Help.NextTabButton}"
+                                        Padding="10,5"
+                                        Click="HelpNextTab_Click" />
+                            </Grid>
+
+                            <TextBlock Text="{DynamicResource Loc.Help.FooterHint}"
+                                       Foreground="#7E91AC"
+                                       FontSize="11"
+                                       Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Canvas>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,56 @@
+[
+  {
+    "id": "p1",
+    "title": "Враг на миду",
+    "text": "Враг на миду",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 49 }
+  },
+  {
+    "id": "p2",
+    "title": "Пушим точку Б",
+    "text": "Пушим точку Б",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 50 }
+  },
+  {
+    "id": "p3",
+    "title": "Нужна помощь",
+    "text": "Нужна помощь",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 51 }
+  },
+  {
+    "id": "p4",
+    "title": "Ухожу на сейв",
+    "text": "Ухожу на сейв",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 52 }
+  },
+  {
+    "id": "p5",
+    "title": "Инфа по последнему?",
+    "text": "Инфа по последнему?",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 53 }
+  },
+  {
+    "id": "p6",
+    "title": "Перезаряжаюсь, прикрой",
+    "text": "Перезаряжаюсь, прикрой",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 54 }
+  },
+  {
+    "id": "p7",
+    "title": "Смок кинул",
+    "text": "Смок кинул",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 55 }
+  },
+  {
+    "id": "p8",
+    "title": "Красава, хорош!",
+    "text": "Красава, хорош!",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 56 }
+  },
+  {
+    "id": "p9",
+    "title": "Гэгэ вэпэ",
+    "text": "Гэгэ вэпэ",
+    "hotkey": { "alt": true, "ctrl": false, "shift": false, "win": false, "virtualKey": 57 }
+  }
+]

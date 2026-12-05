@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GameTtsOverlay.App/GameTtsOverlay.App.csproj" />
+    <Project Path="src/GameTtsOverlay.Core/GameTtsOverlay.Core.csproj" />
+    <Project Path="src/GameTtsOverlay.Infrastructure/GameTtsOverlay.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GameTtsOverlay.Tests/GameTtsOverlay.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,983 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Navigation;
+using System.Windows.Threading;
+using GameTtsOverlay.Core.Localization;
+using GameTtsOverlay.Core.Models;
+using GameTtsOverlay.Infrastructure.Audio;
+using GameTtsOverlay.Infrastructure.Input;
+using GameTtsOverlay.Infrastructure.Services;
+using GameTtsOverlay.Infrastructure.SpellCheck;
+using GameTtsOverlay.Infrastructure.Tts;
+using static GameTtsOverlay.App.UiLocalizationHelper;
+using Color = System.Windows.Media.Color;
+using Cursors = System.Windows.Input.Cursors;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using MessageBox = System.Windows.MessageBox;
+using Point = System.Windows.Point;
+
+namespace GameTtsOverlay.App;
+
+public partial class SettingsWindow : Window
+{
+    private enum CaptureTarget
+    {
+        None,
+        OverlayHotkey,
+        StopHotkey,
+        PttKey,
+        PresetHotkey
+    }
+
+    private sealed record ProviderOption(TtsProviderKind Kind, string Label);
+    private sealed record UiLangOption(string Code, string Label);
+    private sealed record DeviceOption(string? Id, string Label);
+    private sealed record HelpEntry(int TabIndex, string TabNameKey, FrameworkElement Target, string TitleKey, string BodyKey);
+
+    private static readonly string[] RussianSpeakers =
+    [
+        "aidar",
+        "eugene",
+        "baya",
+        "kseniya",
+        "xenia",
+        "aidar_bass",
+        "eugene_fast",
+        "robot",
+        "xenia_fast",
+        "baya_soft"
+    ];
+    private static readonly string[] EnglishSpeakers =
+    [
+        "en_0", "en_1", "en_2", "en_3", "en_4", "en_5",
+        "en_10", "en_18", "en_21", "en_33", "en_45", "en_56", "en_72", "en_99"
+    ];
+
+    private readonly AudioMixerService _audioMixer;
+    private readonly SileroProcessManager _processManager;
+    private readonly SpeechCoordinatorService _speechCoordinator;
+    private readonly Action<AppSettings, List<PresetItem>> _onSave;
+    private readonly Action<string> _onTestSpeech;
+    private readonly Action<string>? _onUiLanguageChanged;
+    private readonly Action<bool>? _onCaptureStateChanged;
+    private readonly SpellCheckUnderlineRenderer _presetSpellCheckRenderer;
+
+    private readonly List<HelpEntry> _helpEntries = new();
+    private AppSettings _workingSettings;
+    private ObservableCollection<PresetItem> _workingPresets;
+    private CaptureTarget _captureTarget = CaptureTarget.None;
+    private bool _updatingPresetFields;
+    private bool _suppressUiLangEvent;
+    private bool _helpOpen;
+    private int _currentHelpIndex;
+
+    public SettingsWindow(
+        AppSettings currentSettings,
+        IReadOnlyList<PresetItem> currentPresets,
+        AudioMixerService audioMixer,
+        SileroProcessManager processManager,
+        SpeechCoordinatorService speechCoordinator,
+        BilingualSpellCheckService spellCheckService,
+        Action<AppSettings, List<PresetItem>> onSave,
+        Action<string> onTestSpeech,
+        Action<string>? onUiLanguageChanged = null,
+        Action<bool>? onCaptureStateChanged = null)
+    {
+        InitializeComponent();
+        _audioMixer = audioMixer;
+        _processManager = processManager;
+        _speechCoordinator = speechCoordinator;
+        _onSave = onSave;
+        _onTestSpeech = onTestSpeech;
+        _onUiLanguageChanged = onUiLanguageChanged;
+        _onCaptureStateChanged = onCaptureStateChanged;
+
+        _presetSpellCheckRenderer = new SpellCheckUnderlineRenderer(PresetTextBox, PresetSpellCheckCanvas, spellCheckService);
+
+        _workingSettings = currentSettings.Clone();
+        _workingPresets = new ObservableCollection<PresetItem>(currentPresets.Select(p => p.Clone()));
+
+        BuildHelpEntries();
+        PopulateStaticControls();
+        LoadFromSettings(_workingSettings);
+        RefreshAudioDevices();
+        UpdateWorkerStatus(_processManager.CurrentStatus);
+        UpdatePlayPresetButton(_speechCoordinator.IsSpeaking);
+
+        _processManager.StatusChanged += OnWorkerStatusChanged;
+        _speechCoordinator.SpeakingStateChanged += OnSpeakingStateChanged;
+    }
+
+    public bool IsCapturingHotkey => _captureTarget != CaptureTarget.None;
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var hwnd = new WindowInteropHelper(this).Handle;
+        Win32Interop.ApplyDarkTitleBar(hwnd);
+    }
+
+    private void SetCaptureTarget(CaptureTarget target)
+    {
+        _captureTarget = target;
+        _onCaptureStateChanged?.Invoke(IsCapturingHotkey);
+    }
+
+    private void BuildHelpEntries()
+    {
+        _helpEntries.AddRange(
+        [
+            // Tab 0: Voice & TTS
+            new HelpEntry(0, "Settings.Tab.Voice", ProviderSection, "Help.Provider.Title", "Help.Provider.Body"),
+            new HelpEntry(0, "Settings.Tab.Voice", LanguageSection, "Help.Language.Title", "Help.Language.Body"),
+            new HelpEntry(0, "Settings.Tab.Voice", SpeakerSection, "Help.Speaker.Title", "Help.Speaker.Body"),
+            new HelpEntry(0, "Settings.Tab.Voice", SampleRateSection, "Help.SampleRate.Title", "Help.SampleRate.Body"),
+            new HelpEntry(0, "Settings.Tab.Voice", NormalizeTextCheck, "Help.Normalize.Title", "Help.Normalize.Body"),
+            new HelpEntry(0, "Settings.Tab.Voice", WorkerStatusBorder, "Help.Worker.Title", "Help.Worker.Body"),
+
+            // Tab 1: Audio & VB-CABLE
+            new HelpEntry(1, "Settings.Tab.Audio", VbCableBanner, "Help.VbBanner.Title", "Help.VbBanner.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", MicDeviceSection, "Help.MicDevice.Title", "Help.MicDevice.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", CableDeviceSection, "Help.CableDevice.Title", "Help.CableDevice.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", MonitorDeviceSection, "Help.MonitorDevice.Title", "Help.MonitorDevice.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", MicPassthroughCheck, "Help.MicPassthrough.Title", "Help.MicPassthrough.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", SelfMonitorCheck, "Help.SelfMonitor.Title", "Help.SelfMonitor.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", VolumeSlidersSection, "Help.Volumes.Title", "Help.Volumes.Body"),
+            new HelpEntry(1, "Settings.Tab.Audio", LatencySection, "Help.Latency.Title", "Help.Latency.Body"),
+
+            // Tab 2: PTT & Hotkeys
+            new HelpEntry(2, "Settings.Tab.Hotkeys", OverlayHotkeyRow, "Help.OverlayHotkey.Title", "Help.OverlayHotkey.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", StopHotkeyRow, "Help.StopHotkey.Title", "Help.StopHotkey.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", GlobalPresetHotkeysCheck, "Help.GlobalPresets.Title", "Help.GlobalPresets.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", PttEnabledCheck, "Help.PttEnabled.Title", "Help.PttEnabled.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", PttKeyRow, "Help.PttKey.Title", "Help.PttKey.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", PttDelaysSection, "Help.PttDelays.Title", "Help.PttDelays.Body"),
+
+            // Tab 3: Presets
+            new HelpEntry(3, "Settings.Tab.Presets", PresetsEditorList, "Help.PresetsList.Title", "Help.PresetsList.Body"),
+            new HelpEntry(3, "Settings.Tab.Presets", PresetEditBorder, "Help.PresetEditor.Title", "Help.PresetEditor.Body")
+        ]);
+    }
+
+    private void PopulateStaticControls()
+    {
+        _suppressUiLangEvent = true;
+        UiLanguageCombo.ItemsSource = new[]
+        {
+            new UiLangOption("ru", "RU"),
+            new UiLangOption("en", "EN")
+        };
+        UiLanguageCombo.DisplayMemberPath = nameof(UiLangOption.Label);
+        UiLanguageCombo.SelectedValuePath = nameof(UiLangOption.Code);
+        UiLanguageCombo.SelectedValue = LocalizationService.NormalizeCode(_workingSettings.UiLanguage);
+        _suppressUiLangEvent = false;
+
+        RefreshProviderOptions(_workingSettings.Provider);
+
+        LanguageCombo.ItemsSource = new[] { "ru", "en" };
+        SampleRateCombo.ItemsSource = new[] { 48000, 24000 };
+    }
+
+    private void RefreshProviderOptions(TtsProviderKind selectedKind)
+    {
+        ProviderCombo.ItemsSource = new[]
+        {
+            new ProviderOption(TtsProviderKind.SileroSidecar, L("Settings.ProviderSilero")),
+            new ProviderOption(TtsProviderKind.WindowsSapi, L("Settings.ProviderSapi")),
+            new ProviderOption(TtsProviderKind.PiperOnnx, L("Settings.ProviderPiper"))
+        };
+        ProviderCombo.DisplayMemberPath = nameof(ProviderOption.Label);
+        ProviderCombo.SelectedValuePath = nameof(ProviderOption.Kind);
+        ProviderCombo.SelectedValue = selectedKind;
+    }
+
+    private void LoadFromSettings(AppSettings settings)
+    {
+        ProviderCombo.SelectedValue = settings.Provider;
+        UpdateProviderInfo(settings.Provider);
+        LanguageCombo.SelectedItem = settings.Language is "en" ? "en" : "ru";
+        PopulateSpeakersForLanguage((string)LanguageCombo.SelectedItem, settings.Speaker);
+        SampleRateCombo.SelectedItem = settings.SampleRate is 24000 ? 24000 : 48000;
+        NormalizeTextCheck.IsChecked = settings.NormalizeText;
+
+        MicPassthroughCheck.IsChecked = settings.MicPassthroughEnabled;
+        SelfMonitorCheck.IsChecked = settings.SelfMonitorEnabled;
+        MicVolumeSlider.Value = settings.MicVolume;
+        TtsVolumeSlider.Value = settings.TtsCableVolume;
+        MonitorVolumeSlider.Value = settings.SelfMonitorVolume;
+        UpdateVolumeLabels();
+        LatencyBox.Text = settings.WasapiLatencyMs.ToString(CultureInfo.InvariantCulture);
+
+        GlobalPresetHotkeysCheck.IsChecked = settings.GlobalPresetHotkeysEnabled;
+        PttEnabledCheck.IsChecked = settings.PttEnabled;
+        PttPreDelayBox.Text = settings.PttPreDelayMs.ToString(CultureInfo.InvariantCulture);
+        PttPostDelayBox.Text = settings.PttPostDelayMs.ToString(CultureInfo.InvariantCulture);
+
+        RefreshHotkeyButtonLabels();
+
+        PresetsEditorList.ItemsSource = _workingPresets;
+        if (_workingPresets.Count > 0)
+        {
+            PresetsEditorList.SelectedIndex = 0;
+        }
+    }
+
+    private void UiLanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiLangEvent) return;
+        if (UiLanguageCombo.SelectedValue is not string langCode) return;
+
+        var normalized = LocalizationService.NormalizeCode(langCode);
+        _workingSettings.UiLanguage = normalized;
+
+        var currentProvider = ProviderCombo.SelectedValue is TtsProviderKind kind ? kind : _workingSettings.Provider;
+        _workingSettings.PhysicalMicDeviceId = MicDeviceCombo.SelectedValue as string;
+        _workingSettings.VirtualCableDeviceId = CableDeviceCombo.SelectedValue as string;
+        _workingSettings.MonitorDeviceId = MonitorDeviceCombo.SelectedValue as string;
+
+        _onUiLanguageChanged?.Invoke(normalized);
+
+        RefreshProviderOptions(currentProvider);
+        UpdateProviderInfo(currentProvider);
+        UpdateWorkerStatus(_processManager.CurrentStatus);
+        UpdatePlayPresetButton(_speechCoordinator.IsSpeaking);
+        RefreshAudioDevices();
+        RefreshHotkeyButtonLabels();
+        PresetsEditorList.Items.Refresh();
+
+        if (_helpOpen)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, RenderActiveHelpOverlay);
+        }
+    }
+
+    private void RefreshAudioDevices()
+    {
+        var capture = _audioMixer.GetCaptureDevices();
+        var render = _audioMixer.GetRenderDevices();
+        var defaultTag = L("Settings.DeviceDefaultTag");
+
+        var micOptions = new List<DeviceOption> { new(null, L("Settings.MicAuto")) };
+        micOptions.AddRange(capture.Select(d => new DeviceOption(d.Id, d.IsDefault ? $"{d.FriendlyName} {defaultTag}" : d.FriendlyName)));
+
+        MicDeviceCombo.ItemsSource = micOptions;
+        MicDeviceCombo.DisplayMemberPath = nameof(DeviceOption.Label);
+        MicDeviceCombo.SelectedValuePath = nameof(DeviceOption.Id);
+        MicDeviceCombo.SelectedValue = _workingSettings.PhysicalMicDeviceId;
+        if (MicDeviceCombo.SelectedIndex < 0) MicDeviceCombo.SelectedIndex = 0;
+
+        var cableOptions = new List<DeviceOption> { new(null, L("Settings.CableAuto")) };
+        cableOptions.AddRange(render.Select(d => new DeviceOption(d.Id, d.IsVirtualCable ? $"{d.FriendlyName} [VB-CABLE]" : d.FriendlyName)));
+
+        CableDeviceCombo.ItemsSource = cableOptions;
+        CableDeviceCombo.DisplayMemberPath = nameof(DeviceOption.Label);
+        CableDeviceCombo.SelectedValuePath = nameof(DeviceOption.Id);
+        CableDeviceCombo.SelectedValue = _workingSettings.VirtualCableDeviceId;
+        if (CableDeviceCombo.SelectedIndex < 0) CableDeviceCombo.SelectedIndex = 0;
+
+        var monitorOptions = new List<DeviceOption> { new(null, L("Settings.MonitorAuto")) };
+        monitorOptions.AddRange(render.Select(d => new DeviceOption(d.Id, d.IsDefault ? $"{d.FriendlyName} {defaultTag}" : d.FriendlyName)));
+
+        MonitorDeviceCombo.ItemsSource = monitorOptions;
+        MonitorDeviceCombo.DisplayMemberPath = nameof(DeviceOption.Label);
+        MonitorDeviceCombo.SelectedValuePath = nameof(DeviceOption.Id);
+        MonitorDeviceCombo.SelectedValue = _workingSettings.MonitorDeviceId;
+        if (MonitorDeviceCombo.SelectedIndex < 0) MonitorDeviceCombo.SelectedIndex = 0;
+
+        var cableDetected = render.Any(d => d.IsVirtualCable);
+        if (cableDetected)
+        {
+            VbCableBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+            VbCableStatusText.Text = LF("Settings.VbActiveStatus", _audioMixer.ActiveCableName, _audioMixer.ActiveMicName);
+        }
+        else
+        {
+            VbCableBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+            VbCableStatusText.Text = L("Settings.VbMissingStatus");
+        }
+    }
+
+    private void PopulateSpeakersForLanguage(string lang, string? currentSpeaker = null)
+    {
+        var list = lang == "en" ? EnglishSpeakers : RussianSpeakers;
+        SpeakerCombo.ItemsSource = list;
+
+        if (!string.IsNullOrWhiteSpace(currentSpeaker))
+        {
+            if (list.Contains(currentSpeaker))
+            {
+                SpeakerCombo.SelectedItem = currentSpeaker;
+            }
+            SpeakerCombo.Text = currentSpeaker;
+        }
+        else
+        {
+            SpeakerCombo.SelectedIndex = 0;
+        }
+    }
+
+    private void ProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ProviderCombo.SelectedValue is TtsProviderKind kind)
+        {
+            UpdateProviderInfo(kind);
+        }
+    }
+
+    private void UpdateProviderInfo(TtsProviderKind kind)
+    {
+        ProviderStubBanner.Visibility = kind == TtsProviderKind.SileroSidecar
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        var prefix = kind switch
+        {
+            TtsProviderKind.WindowsSapi => "Settings.ProviderInfo.Sapi",
+            TtsProviderKind.PiperOnnx => "Settings.ProviderInfo.Piper",
+            _ => "Settings.ProviderInfo.Silero"
+        };
+
+        ProviderQualityText.Text = L($"{prefix}.Quality");
+        ProviderSpeedText.Text = L($"{prefix}.Speed");
+        ProviderResourcesText.Text = L($"{prefix}.Resources");
+        ProviderSummaryText.Text = L($"{prefix}.Summary");
+    }
+
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (LanguageCombo.SelectedItem is string lang)
+        {
+            PopulateSpeakersForLanguage(lang);
+        }
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        UpdateVolumeLabels();
+
+    private void UpdateVolumeLabels()
+    {
+        if (MicVolumeText is null || TtsVolumeText is null || MonitorVolumeText is null) return;
+        MicVolumeText.Text = $"{(int)Math.Round(MicVolumeSlider.Value * 100)}%";
+        TtsVolumeText.Text = $"{(int)Math.Round(TtsVolumeSlider.Value * 100)}%";
+        MonitorVolumeText.Text = $"{(int)Math.Round(MonitorVolumeSlider.Value * 100)}%";
+    }
+
+    private void RefreshAudioDevices_Click(object sender, RoutedEventArgs e)
+    {
+        _workingSettings.PhysicalMicDeviceId = MicDeviceCombo.SelectedValue as string;
+        _workingSettings.VirtualCableDeviceId = CableDeviceCombo.SelectedValue as string;
+        _workingSettings.MonitorDeviceId = MonitorDeviceCombo.SelectedValue as string;
+        RefreshAudioDevices();
+    }
+
+    private void TestVoiceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryBuildSettingsFromUi(out var temp)) return;
+        if (temp.Provider != TtsProviderKind.SileroSidecar)
+        {
+            MessageBox.Show(L("Settings.ProviderStubPopup"), "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var sample = temp.Language == "en"
+            ? L("Settings.TestPhraseEn")
+            : L("Settings.TestPhraseRu");
+        _onSave(temp, _workingPresets.ToList());
+        _onTestSpeech(sample);
+    }
+
+    private async void RestartWorkerButton_Click(object sender, RoutedEventArgs e)
+    {
+        RestartWorkerButton.IsEnabled = false;
+        try
+        {
+            await _processManager.RestartAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(LF("Settings.RestartWorkerError", ex.Message), "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            RestartWorkerButton.IsEnabled = true;
+        }
+    }
+
+    private void CaptureOverlayHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        SetCaptureTarget(CaptureTarget.OverlayHotkey);
+        OverlayHotkeyButton.Content = L("Settings.CaptureComboPrompt");
+    }
+
+    private void CaptureStopHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        SetCaptureTarget(CaptureTarget.StopHotkey);
+        StopHotkeyButton.Content = L("Settings.CaptureComboPrompt");
+    }
+
+    private void CapturePttKey_Click(object sender, RoutedEventArgs e)
+    {
+        SetCaptureTarget(CaptureTarget.PttKey);
+        PttKeyButton.Content = L("Settings.CaptureKeyPrompt");
+    }
+
+    private void CapturePresetHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        if (PresetsEditorList.SelectedItem is not PresetItem) return;
+        SetCaptureTarget(CaptureTarget.PresetHotkey);
+        PresetHotkeyButton.Content = L("Settings.CaptureShortPrompt");
+    }
+
+    private void ClearPresetHotkey_Click(object sender, RoutedEventArgs e)
+    {
+        if (PresetsEditorList.SelectedItem is not PresetItem item) return;
+        item.Hotkey = null;
+        PresetsEditorList.Items.Refresh();
+        PresetHotkeyButton.Content = "—";
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (_helpOpen)
+        {
+            if (key is Key.Escape or Key.F1)
+            {
+                e.Handled = true;
+                CloseHelp();
+                return;
+            }
+
+            if (key is Key.Right or Key.Space or Key.Enter)
+            {
+                e.Handled = true;
+                MoveHelpOffset(+1);
+                return;
+            }
+
+            if (key == Key.Left)
+            {
+                e.Handled = true;
+                MoveHelpOffset(-1);
+                return;
+            }
+        }
+        else if (_captureTarget == CaptureTarget.None && key == Key.F1)
+        {
+            e.Handled = true;
+            OpenHelpForCurrentTab();
+            return;
+        }
+
+        if (_captureTarget == CaptureTarget.None) return;
+
+        e.Handled = true;
+
+        if (key == Key.Escape)
+        {
+            SetCaptureTarget(CaptureTarget.None);
+            RefreshHotkeyButtonLabels();
+            return;
+        }
+
+        if (_captureTarget != CaptureTarget.PttKey && IsModifierKey(key))
+        {
+            return;
+        }
+
+        var vk = KeyInterop.VirtualKeyFromKey(key);
+        if (vk <= 0) return;
+
+        var mods = Keyboard.Modifiers;
+        var alt = (mods & ModifierKeys.Alt) != 0;
+        var ctrl = (mods & ModifierKeys.Control) != 0;
+        var shift = (mods & ModifierKeys.Shift) != 0;
+        var win = (mods & ModifierKeys.Windows) != 0;
+
+        switch (_captureTarget)
+        {
+            case CaptureTarget.OverlayHotkey:
+                _workingSettings.OverlayHotkey = new HotkeyBinding(vk, alt, ctrl, shift, win);
+                break;
+            case CaptureTarget.StopHotkey:
+                _workingSettings.StopSpeechHotkey = new HotkeyBinding(vk, alt, ctrl, shift, win);
+                break;
+            case CaptureTarget.PttKey:
+                _workingSettings.PttVirtualKey = vk;
+                break;
+            case CaptureTarget.PresetHotkey:
+                if (PresetsEditorList.SelectedItem is PresetItem item)
+                {
+                    item.Hotkey = new HotkeyBinding(vk, alt, ctrl, shift, win);
+                    PresetsEditorList.Items.Refresh();
+                }
+                break;
+        }
+
+        SetCaptureTarget(CaptureTarget.None);
+        RefreshHotkeyButtonLabels();
+    }
+
+    private static bool IsModifierKey(Key key) => key is
+        Key.LeftCtrl or Key.RightCtrl or
+        Key.LeftAlt or Key.RightAlt or
+        Key.LeftShift or Key.RightShift or
+        Key.LWin or Key.RWin;
+
+    private void RefreshHotkeyButtonLabels()
+    {
+        OverlayHotkeyButton.Content = _workingSettings.OverlayHotkey.DisplayText;
+        StopHotkeyButton.Content = _workingSettings.StopSpeechHotkey.DisplayText;
+        PttKeyButton.Content = HotkeyBinding.FormatVirtualKey(_workingSettings.PttVirtualKey);
+
+        if (PresetsEditorList.SelectedItem is PresetItem item)
+        {
+            PresetHotkeyButton.Content = item.HotkeyDisplay;
+        }
+        else
+        {
+            PresetHotkeyButton.Content = "—";
+        }
+    }
+
+    // ================= Interactive Visual Help Spotlight =================
+
+    private void HelpButton_Click(object sender, RoutedEventArgs e) => OpenHelpForCurrentTab();
+
+    private void CloseHelp_Click(object sender, RoutedEventArgs e) => CloseHelp();
+
+    private void HelpPrev_Click(object sender, RoutedEventArgs e) => MoveHelpOffset(-1);
+
+    private void HelpNext_Click(object sender, RoutedEventArgs e) => MoveHelpOffset(+1);
+
+    private void HelpNextTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (_helpEntries.Count == 0) return;
+        var nextTab = (MainTabControl.SelectedIndex + 1) % MainTabControl.Items.Count;
+        var idx = _helpEntries.FindIndex(h => h.TabIndex == nextTab);
+        if (idx >= 0)
+        {
+            ShowHelpEntry(idx);
+        }
+    }
+
+    private void OpenHelpForCurrentTab()
+    {
+        if (_helpEntries.Count == 0) return;
+        SetCaptureTarget(CaptureTarget.None);
+        RefreshHotkeyButtonLabels();
+
+        var tabIdx = Math.Max(0, MainTabControl.SelectedIndex);
+        var firstIdx = _helpEntries.FindIndex(h => h.TabIndex == tabIdx);
+        if (firstIdx < 0) firstIdx = 0;
+
+        _helpOpen = true;
+        HelpOverlayRoot.Visibility = Visibility.Visible;
+        ShowHelpEntry(firstIdx);
+    }
+
+    private void CloseHelp()
+    {
+        _helpOpen = false;
+        HelpOverlayRoot.Visibility = Visibility.Collapsed;
+    }
+
+    private void MoveHelpOffset(int delta)
+    {
+        if (_helpEntries.Count == 0) return;
+        var next = (_currentHelpIndex + delta + _helpEntries.Count) % _helpEntries.Count;
+        ShowHelpEntry(next);
+    }
+
+    private void ShowHelpEntry(int index)
+    {
+        if (index < 0 || index >= _helpEntries.Count) return;
+        _currentHelpIndex = index;
+        var entry = _helpEntries[index];
+
+        if (MainTabControl.SelectedIndex != entry.TabIndex)
+        {
+            MainTabControl.SelectedIndex = entry.TabIndex;
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, RenderActiveHelpOverlay);
+    }
+
+    private void RenderActiveHelpOverlay()
+    {
+        if (!_helpOpen || _currentHelpIndex < 0 || _currentHelpIndex >= _helpEntries.Count)
+        {
+            return;
+        }
+
+        var entry = _helpEntries[_currentHelpIndex];
+        entry.Target.BringIntoView();
+        UpdateLayout();
+
+        var canvasW = HelpCanvas.ActualWidth;
+        var canvasH = HelpCanvas.ActualHeight;
+        if (canvasW <= 10 || canvasH <= 10)
+        {
+            return;
+        }
+
+        var tabEntries = _helpEntries
+            .Select((item, globalIdx) => (item, globalIdx))
+            .Where(x => x.item.TabIndex == entry.TabIndex)
+            .ToList();
+
+        var localPos = tabEntries.FindIndex(x => x.globalIdx == _currentHelpIndex) + 1;
+        HelpStepBadge.Text = LF("Help.StepBadge", L(entry.TabNameKey), localPos, tabEntries.Count);
+        HelpTitleText.Text = L(entry.TitleKey);
+        HelpBodyText.Text = L(entry.BodyKey);
+
+        var targetRect = GetBoundsRelativeToCanvas(entry.Target);
+        targetRect.Inflate(8, 6);
+        targetRect.Intersect(new Rect(4, 4, Math.Max(1, canvasW - 8), Math.Max(1, canvasH - 8)));
+        targetRect = new Rect(
+            Math.Round(targetRect.Left),
+            Math.Round(targetRect.Top),
+            Math.Max(16, Math.Round(targetRect.Width)),
+            Math.Max(16, Math.Round(targetRect.Height)));
+
+        // 1. Cutout spotlight geometry
+        var fullGeo = new RectangleGeometry(new Rect(0, 0, canvasW, canvasH));
+        var holeGeo = new RectangleGeometry(targetRect, 8, 8);
+        HelpDimPath.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeo, holeGeo);
+
+        // 2. Highlight border around target
+        HelpHighlightBorder.Width = targetRect.Width + 4;
+        HelpHighlightBorder.Height = targetRect.Height + 4;
+        Canvas.SetLeft(HelpHighlightBorder, targetRect.Left - 2);
+        Canvas.SetTop(HelpHighlightBorder, targetRect.Top - 2);
+
+        // 3. Clickable numbered pins on all controls of the current tab
+        HelpPinsCanvas.Children.Clear();
+        for (var i = 0; i < tabEntries.Count; i++)
+        {
+            var (tabItem, globalIdx) = tabEntries[i];
+            if (!tabItem.Target.IsVisible || tabItem.Target.ActualWidth <= 0) continue;
+
+            var itemRect = GetBoundsRelativeToCanvas(tabItem.Target);
+            if (itemRect.Bottom < 36 || itemRect.Top > canvasH - 20) continue;
+
+            var isCurrent = globalIdx == _currentHelpIndex;
+            var pin = new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(isCurrent ? Color.FromRgb(2, 132, 199) : Color.FromRgb(24, 34, 52)),
+                BorderBrush = new SolidColorBrush(isCurrent ? Color.FromRgb(125, 211, 252) : Color.FromRgb(56, 189, 248)),
+                BorderThickness = new Thickness(1.5),
+                Cursor = Cursors.Hand,
+                ToolTip = L(tabItem.TitleKey),
+                Child = new TextBlock
+                {
+                    Text = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    Foreground = System.Windows.Media.Brushes.White,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+
+            var capturedIdx = globalIdx;
+            pin.MouseLeftButtonDown += (_, args) =>
+            {
+                args.Handled = true;
+                ShowHelpEntry(capturedIdx);
+            };
+
+            Canvas.SetLeft(pin, Math.Round(Math.Clamp(itemRect.Left - 10, 4, canvasW - 26)));
+            Canvas.SetTop(pin, Math.Round(Math.Clamp(itemRect.Top - 10, 4, canvasH - 26)));
+            HelpPinsCanvas.Children.Add(pin);
+        }
+
+        // 4. Measure and position explanation card above or below the target (snapped to integer pixels)
+        HelpCard.Measure(new System.Windows.Size(HelpCard.Width, canvasH));
+        var cardW = HelpCard.Width;
+        var cardH = Math.Ceiling(HelpCard.DesiredSize.Height);
+
+        var placeBelow = (canvasH - targetRect.Bottom) >= (cardH + 34) || targetRect.Top < (canvasH * 0.48);
+        var cardTop = Math.Round(placeBelow
+            ? Math.Min(canvasH - cardH - 12, targetRect.Bottom + 24)
+            : Math.Max(12, targetRect.Top - cardH - 24));
+
+        var targetCenterX = targetRect.Left + targetRect.Width / 2.0;
+        var cardLeft = Math.Round(Math.Clamp(targetCenterX - cardW / 2.0, 14, Math.Max(14, canvasW - cardW - 14)));
+
+        Canvas.SetLeft(HelpCard, cardLeft);
+        Canvas.SetTop(HelpCard, cardTop);
+
+        // 5. Connect leader line + anchor dot between highlighted control and card
+        var anchorX = Math.Round(Math.Clamp(targetCenterX, targetRect.Left + 12, targetRect.Right - 12));
+        var anchorY = Math.Round(placeBelow ? targetRect.Bottom : targetRect.Top);
+        var cardConnectX = Math.Round(Math.Clamp(anchorX, cardLeft + 20, cardLeft + cardW - 20));
+        var cardConnectY = Math.Round(placeBelow ? cardTop : cardTop + cardH);
+
+        HelpLeaderLine.X1 = anchorX;
+        HelpLeaderLine.Y1 = anchorY;
+        HelpLeaderLine.X2 = cardConnectX;
+        HelpLeaderLine.Y2 = cardConnectY;
+
+        Canvas.SetLeft(HelpLeaderDot, anchorX - 5);
+        Canvas.SetTop(HelpLeaderDot, anchorY - 5);
+    }
+
+    private Rect GetBoundsRelativeToCanvas(FrameworkElement element)
+    {
+        try
+        {
+            var transform = element.TransformToVisual(HelpCanvas);
+            return transform.TransformBounds(new Rect(new Point(0, 0), element.RenderSize));
+        }
+        catch
+        {
+            return new Rect(20, 60, 200, 36);
+        }
+    }
+
+    private void MainTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MainTabControl.SelectedIndex == 3)
+        {
+            _presetSpellCheckRenderer.Refresh();
+        }
+
+        if (!_helpOpen || !ReferenceEquals(e.Source, MainTabControl)) return;
+        var tabIdx = MainTabControl.SelectedIndex;
+        if (_helpEntries[_currentHelpIndex].TabIndex != tabIdx)
+        {
+            var idx = _helpEntries.FindIndex(h => h.TabIndex == tabIdx);
+            if (idx >= 0) ShowHelpEntry(idx);
+        }
+    }
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_helpOpen)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, RenderActiveHelpOverlay);
+        }
+    }
+
+    // ================= Presets & Saving =================
+
+    private void PresetsEditorList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _updatingPresetFields = true;
+        try
+        {
+            if (PresetsEditorList.SelectedItem is PresetItem item)
+            {
+                PresetTextBox.Text = item.Text;
+                PresetHotkeyButton.Content = item.HotkeyDisplay;
+            }
+            else
+            {
+                PresetTextBox.Text = string.Empty;
+                PresetHotkeyButton.Content = "—";
+            }
+        }
+        finally
+        {
+            _updatingPresetFields = false;
+            _presetSpellCheckRenderer.Refresh();
+        }
+    }
+
+    private void PresetTextBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_updatingPresetFields) return;
+        if (PresetsEditorList.SelectedItem is PresetItem item)
+        {
+            item.Text = PresetTextBox.Text;
+            item.Title = PresetTextBox.Text;
+            PresetsEditorList.Items.Refresh();
+        }
+    }
+
+    private void PlayPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_speechCoordinator.IsSpeaking)
+        {
+            _speechCoordinator.StopAll();
+            return;
+        }
+
+        var phrase = PresetsEditorList.SelectedItem is PresetItem selected
+            ? selected.Text
+            : PresetTextBox.Text;
+
+        if (!string.IsNullOrWhiteSpace(phrase))
+        {
+            _speechCoordinator.EnqueueSpeak(phrase);
+        }
+    }
+
+    private void PresetsEditorList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (PresetsEditorList.SelectedItem is not PresetItem selected || string.IsNullOrWhiteSpace(selected.Text))
+        {
+            return;
+        }
+
+        _speechCoordinator.EnqueueSpeak(selected.Text);
+    }
+
+    private void AddPreset_Click(object sender, RoutedEventArgs e)
+    {
+        var defaultText = L("Settings.NewPresetDefault");
+        var item = new PresetItem
+        {
+            Title = defaultText,
+            Text = defaultText
+        };
+        _workingPresets.Add(item);
+        PresetsEditorList.SelectedItem = item;
+        PresetsEditorList.ScrollIntoView(item);
+    }
+
+    private void DeletePreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (PresetsEditorList.SelectedItem is not PresetItem item) return;
+        _workingPresets.Remove(item);
+        if (_workingPresets.Count > 0)
+        {
+            PresetsEditorList.SelectedIndex = 0;
+        }
+    }
+
+    private void ResetPresets_Click(object sender, RoutedEventArgs e)
+    {
+        _workingPresets.Clear();
+        foreach (var item in PresetItem.CreateDefaults(_workingSettings.UiLanguage))
+        {
+            _workingPresets.Add(item);
+        }
+
+        if (_workingPresets.Count > 0)
+        {
+            PresetsEditorList.SelectedIndex = 0;
+        }
+    }
+
+    private bool TryBuildSettingsFromUi(out AppSettings result)
+    {
+        result = _workingSettings.Clone();
+
+        if (!int.TryParse(LatencyBox.Text, out var latency) || latency < 10 || latency > 200)
+        {
+            MessageBox.Show(L("Settings.LatencyValidation"), "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        if (!int.TryParse(PttPreDelayBox.Text, out var preDelay) || preDelay < 0 || preDelay > 2000)
+        {
+            MessageBox.Show(L("Settings.PreDelayValidation"), "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        if (!int.TryParse(PttPostDelayBox.Text, out var postDelay) || postDelay < 0 || postDelay > 3000)
+        {
+            MessageBox.Show(L("Settings.PostDelayValidation"), "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        result.UiLanguage = UiLanguageCombo.SelectedValue is string uiLang
+            ? LocalizationService.NormalizeCode(uiLang)
+            : _workingSettings.UiLanguage;
+        result.Provider = ProviderCombo.SelectedValue is TtsProviderKind kind ? kind : TtsProviderKind.SileroSidecar;
+        result.Language = LanguageCombo.SelectedItem as string ?? "ru";
+        result.Speaker = string.IsNullOrWhiteSpace(SpeakerCombo.Text)
+            ? (result.Language == "en" ? "en_0" : "aidar")
+            : SpeakerCombo.Text.Trim();
+        result.SampleRate = SampleRateCombo.SelectedItem is int sr ? sr : 48000;
+        result.NormalizeText = NormalizeTextCheck.IsChecked == true;
+
+        result.PhysicalMicDeviceId = MicDeviceCombo.SelectedValue as string;
+        result.VirtualCableDeviceId = CableDeviceCombo.SelectedValue as string;
+        result.MonitorDeviceId = MonitorDeviceCombo.SelectedValue as string;
+        result.MicPassthroughEnabled = MicPassthroughCheck.IsChecked == true;
+        result.SelfMonitorEnabled = SelfMonitorCheck.IsChecked == true;
+        result.MicVolume = (float)MicVolumeSlider.Value;
+        result.TtsCableVolume = (float)TtsVolumeSlider.Value;
+        result.SelfMonitorVolume = (float)MonitorVolumeSlider.Value;
+        result.WasapiLatencyMs = latency;
+
+        result.GlobalPresetHotkeysEnabled = GlobalPresetHotkeysCheck.IsChecked == true;
+        result.PttEnabled = PttEnabledCheck.IsChecked == true;
+        result.PttPreDelayMs = preDelay;
+        result.PttPostDelayMs = postDelay;
+        return true;
+    }
+
+    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryBuildSettingsFromUi(out var updated)) return;
+
+        var presetsList = _workingPresets
+            .Where(p => !string.IsNullOrWhiteSpace(p.Text))
+            .Select(p => p.Clone())
+            .ToList();
+
+        _onSave(updated, presetsList);
+        Close();
+    }
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e) => Close();
+
+    private void Hyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    {
+        Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        e.Handled = true;
+    }
+
+    private void OnWorkerStatusChanged(SileroWorkerStatus status)
+    {
+        Dispatcher.BeginInvoke(() => UpdateWorkerStatus(status));
+    }
+
+    private void UpdateWorkerStatus(SileroWorkerStatus status)
+    {
+        WorkerStatusText.Text = FormatWorkerStatus(status);
+    }
+
+    private void OnSpeakingStateChanged(bool isSpeaking)
+    {
+        Dispatcher.BeginInvoke(() => UpdatePlayPresetButton(isSpeaking));
+    }
+
+    private void UpdatePlayPresetButton(bool isSpeaking)
+    {
+        if (isSpeaking)
+        {
+            PlayPresetButton.Content = L("Settings.StopPreset");
+            PlayPresetButton.Background = new SolidColorBrush(Color.FromRgb(185, 28, 28));
+            PlayPresetButton.BorderBrush = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+        }
+        else
+        {
+            PlayPresetButton.Content = L("Settings.PlayPreset");
+            PlayPresetButton.Background = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+            PlayPresetButton.BorderBrush = new SolidColorBrush(Color.FromRgb(59, 130, 246));
+        }
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        SetCaptureTarget(CaptureTarget.None);
+        _processManager.StatusChanged -= OnWorkerStatusChanged;
+        _speechCoordinator.SpeakingStateChanged -= OnSpeakingStateChanged;
+    }
+}
