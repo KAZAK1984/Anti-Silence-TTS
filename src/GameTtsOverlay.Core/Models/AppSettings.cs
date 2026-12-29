@@ -5,16 +5,18 @@ namespace GameTtsOverlay.Core.Models;
 /// </summary>
 public sealed class AppSettings
 {
-    // First-run setup flag & UI Language ("ru" or "en")
+    // First-run setup flag, UI Language ("ru" or "en") & OS integration
     public bool FirstRunCompleted { get; set; }
     public string UiLanguage { get; set; } = "ru";
+    public bool StartWithWindows { get; set; }
 
-    // TTS Provider & Silero Sidecar
+    // TTS Provider & Sidecar Workers (Silero / Piper / SAPI)
     public TtsProviderKind Provider { get; set; } = TtsProviderKind.SileroSidecar;
     public string Language { get; set; } = "ru";
     public string Speaker { get; set; } = "aidar";
     public int SampleRate { get; set; } = 48000;
     public int WorkerPort { get; set; } = 5057;
+    public int PiperWorkerPort { get; set; } = 5058;
     public string WorkerDevice { get; set; } = "auto";
     public string? CustomPythonPath { get; set; }
     public string? CustomWorkerScriptPath { get; set; }
@@ -54,11 +56,13 @@ public sealed class AppSettings
     {
         FirstRunCompleted = FirstRunCompleted,
         UiLanguage = UiLanguage,
+        StartWithWindows = StartWithWindows,
         Provider = Provider,
         Language = Language,
         Speaker = Speaker,
         SampleRate = SampleRate,
         WorkerPort = WorkerPort,
+        PiperWorkerPort = PiperWorkerPort,
         WorkerDevice = WorkerDevice,
         CustomPythonPath = CustomPythonPath,
         CustomWorkerScriptPath = CustomWorkerScriptPath,

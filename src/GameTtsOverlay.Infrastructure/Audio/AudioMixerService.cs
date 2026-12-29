@@ -1,21 +1,31 @@
+using System.Runtime.InteropServices;
+using GameTtsOverlay.Core.Logging;
 using GameTtsOverlay.Core.Models;
 using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
 namespace GameTtsOverlay.Infrastructure.Audio;
 
 /// <summary>
-/// Manages low-latency WASAPI audio routing:
+/// Manages low-latency WASAPI audio routing with automatic hot-swap reconnection (IMMNotificationClient):
 /// 1) Captures physical microphone and mixes it with TTS WAV output into VB-CABLE Input.
 /// 2) Optionally duplicates TTS WAV output to headphones/speakers (Self-Monitor).
 /// </summary>
 public sealed class AudioMixerService : IDisposable
 {
+    private const int HotSwapDebounceMs = 450;
+
     private readonly object _sync = new();
+    private readonly IAppLogger _logger;
     private readonly List<(MixingSampleProvider Mixer, CompletionSampleProvider Provider)> _activeInputs = new();
 
     private MMDeviceEnumerator? _enumerator;
+    private AudioDeviceNotificationClient? _notificationClient;
+    private System.Threading.Timer? _reconnectTimer;
+    private string? _pendingReconnectReason;
+
     private WasapiOut? _cableOut;
     private MixingSampleProvider? _cableMixer;
 
@@ -27,7 +37,15 @@ public sealed class AudioMixerService : IDisposable
     private MixingSampleProvider? _monitorMixer;
 
     private AppSettings _settings = new();
+    private bool _hasAppliedSettings;
     private bool _disposed;
+
+    public AudioMixerService(IAppLogger? logger = null)
+    {
+        _logger = logger ?? NullAppLogger.Instance;
+    }
+
+    public event Action? DevicesChanged;
 
     public bool HasVirtualCable { get; private set; }
     public string ActiveMicName { get; private set; } = "Не активен";
@@ -155,8 +173,10 @@ public sealed class AudioMixerService : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             _settings = settings.Clone();
+            _hasAppliedSettings = true;
             TeardownAudioLocked();
             InitializeAudioLocked(_settings);
+            EnsureDeviceWatcherRegisteredLocked();
         }
     }
 
@@ -180,6 +200,29 @@ public sealed class AudioMixerService : IDisposable
         ArgumentNullException.ThrowIfNull(wavBytes);
         if (wavBytes.Length < 44) return;
 
+        try
+        {
+            await PlayWavAttemptAsync(wavBytes, cancellationToken).ConfigureAwait(false);
+        }
+        catch (COMException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Device invalidated right as playback started (e.g. headset unplugged): reinitialize and retry once.
+            _logger.Warn("Audio", $"WASAPI playback interrupted ({ex.Message}); reinitializing devices and retrying.");
+            lock (_sync)
+            {
+                if (!_disposed && _hasAppliedSettings)
+                {
+                    TeardownAudioLocked();
+                    InitializeAudioLocked(_settings);
+                }
+            }
+            DevicesChanged?.Invoke();
+            await PlayWavAttemptAsync(wavBytes, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task PlayWavAttemptAsync(byte[] wavBytes, CancellationToken cancellationToken)
+    {
         var completionTasks = new List<Task>(2);
         var created = new List<(MixingSampleProvider Mixer, CompletionSampleProvider Provider)>(2);
         int latencyTailMs;
@@ -540,15 +583,114 @@ public sealed class AudioMixerService : IDisposable
         _monitorMixer = null;
     }
 
+    private void EnsureDeviceWatcherRegisteredLocked()
+    {
+        if (_notificationClient is not null || _enumerator is null || _disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _notificationClient = new AudioDeviceNotificationClient(this);
+            _enumerator.RegisterEndpointNotificationCallback(_notificationClient);
+            _reconnectTimer ??= new System.Threading.Timer(OnReconnectTimerElapsed, null, Timeout.Infinite, Timeout.Infinite);
+        }
+        catch (Exception ex)
+        {
+            _notificationClient = null;
+            _logger.Warn("Audio", $"Could not register WASAPI hot-swap watcher: {ex.Message}");
+        }
+    }
+
+    internal void ScheduleHotSwapReconnect(string reason)
+    {
+        lock (_sync)
+        {
+            if (_disposed || !_hasAppliedSettings) return;
+            _pendingReconnectReason = reason;
+            _reconnectTimer?.Change(HotSwapDebounceMs, Timeout.Infinite);
+        }
+    }
+
+    private void OnReconnectTimerElapsed(object? state)
+    {
+        string reason;
+        bool reconnected = false;
+        lock (_sync)
+        {
+            if (_disposed || !_hasAppliedSettings) return;
+            reason = _pendingReconnectReason ?? "device change";
+            _pendingReconnectReason = null;
+
+            TeardownAudioLocked();
+            InitializeAudioLocked(_settings);
+            reconnected = true;
+        }
+
+        if (reconnected)
+        {
+            _logger.Info(
+                "Audio",
+                $"WASAPI hot-swap reconnected ({reason}): cable={ActiveCableName}, mic={ActiveMicName}, monitor={ActiveMonitorName}");
+            DevicesChanged?.Invoke();
+        }
+    }
+
     public void Dispose()
     {
         lock (_sync)
         {
             if (_disposed) return;
             _disposed = true;
+
+            _reconnectTimer?.Dispose();
+            _reconnectTimer = null;
+
+            if (_enumerator is not null && _notificationClient is not null)
+            {
+                try
+                {
+                    _enumerator.UnregisterEndpointNotificationCallback(_notificationClient);
+                }
+                catch
+                {
+                }
+                _notificationClient = null;
+            }
+
             TeardownAudioLocked();
             _enumerator?.Dispose();
             _enumerator = null;
+        }
+    }
+
+    private sealed class AudioDeviceNotificationClient : IMMNotificationClient
+    {
+        private readonly AudioMixerService _owner;
+
+        public AudioDeviceNotificationClient(AudioMixerService owner) => _owner = owner;
+
+        public void OnDeviceStateChanged(string deviceId, DeviceState newState) =>
+            _owner.ScheduleHotSwapReconnect($"state={newState}");
+
+        public void OnDeviceAdded(string pwstrDeviceId) =>
+            _owner.ScheduleHotSwapReconnect("device added");
+
+        public void OnDeviceRemoved(string deviceId) =>
+            _owner.ScheduleHotSwapReconnect("device removed");
+
+        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
+        {
+            if (role is Role.Multimedia or Role.Communications)
+            {
+                _owner.ScheduleHotSwapReconnect($"default {flow}/{role} changed");
+            }
+        }
+
+        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key)
+        {
+            // Intentionally ignored — property notifications fire frequently on mute/meter updates.
         }
     }
 }

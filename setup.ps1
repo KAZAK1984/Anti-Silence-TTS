@@ -2,6 +2,8 @@
 param(
     [ValidateSet("", "ru", "en")]
     [string]$Language = "",
+    [switch]$InstallSilero,
+    [switch]$InstallPiper,
     [switch]$IncludeEnglish,
     [switch]$IncludeRussian,
     [switch]$SkipBuild,
@@ -12,8 +14,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$isInteractive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+
 if ([string]::IsNullOrWhiteSpace($Language)) {
-    if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    if ($isInteractive) {
         Write-Host ""
         Write-Host "Choose language / Выберите язык:" -ForegroundColor Cyan
         Write-Host "  [1] Русский (RU)"
@@ -54,6 +58,19 @@ function Write-Warn {
     Write-Host "[WARN] $Message" -ForegroundColor Yellow
 }
 
+function Read-YesNo {
+    param(
+        [string]$Prompt,
+        [bool]$DefaultYes = $false
+    )
+    $hint = if ($DefaultYes) { "[Y/n]" } else { "[y/N]" }
+    $ans = Read-Host "$Prompt $hint"
+    if ([string]::IsNullOrWhiteSpace($ans)) {
+        return $DefaultYes
+    }
+    return ($ans.Trim() -match '^(y|yes|д|да|1)$')
+}
+
 function Fail-WithGuide {
     param(
         [string]$Title,
@@ -68,7 +85,7 @@ function Fail-WithGuide {
     foreach ($step in $Steps) {
         Write-Host "    $step" -ForegroundColor Yellow
     }
-    if ($FromAppFirstRun -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    if ($FromAppFirstRun -and $isInteractive) {
         Write-Host ""
         [void](Read-Host (T "Нажмите Enter для закрытия окна" "Press Enter to close"))
     }
@@ -237,6 +254,7 @@ $workerDir = Join-Path $repoRoot "worker"
 $venvDir = Join-Path $workerDir ".venv"
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 $modelsDir = Join-Path $workerDir "models"
+$piperModelsDir = Join-Path $modelsDir "piper"
 $solutionPath = Join-Path $repoRoot "Anti-Silence.slnx"
 $prebuiltCandidates = @(
     (Join-Path $repoRoot "GameTtsOverlay.exe"),
@@ -259,26 +277,55 @@ Write-Host " $(T 'Режим' 'Mode'): $modeLabel" -ForegroundColor Magenta
 Write-Host " $(T 'Выбранный язык' 'Selected language'): $($Language.ToUpperInvariant())" -ForegroundColor Magenta
 Write-Host "=====================================================" -ForegroundColor Magenta
 
-# 1. Check Python 3.10 - 3.12 & .NET 10+ SDK (Dev mode checks .NET SDK; Standalone Release skips .NET completely)
-Write-Step (T "Проверка окружения (Python 3.10-3.12$(if ($checkDotNetSdk) { ', .NET SDK >= 10' }))" "Checking environment (Python 3.10-3.12$(if ($checkDotNetSdk) { ', .NET SDK >= 10' }))")
+# 0. Opt-in TTS engine selection (cost & benefit clearly shown)
+$wantSilero = [bool]$InstallSilero
+$wantPiper = [bool]$InstallPiper
 
-$pythonInfo = Find-SupportedPython
-if (-not $pythonInfo) {
-    Fail-WithGuide `
-        -Title (T "Не найден поддерживаемый Python (требуется 3.10, 3.11 или 3.12)." "Supported Python was not found (3.10, 3.11 or 3.12 required).") `
-        -Why (T "Python нужен для изолированного фонового воркера (worker/.venv), который запускает локальную нейросеть Silero TTS на вашей видеокарте (PyTorch CUDA)." "Python is required for the isolated background worker (worker/.venv) that runs the local Silero TTS neural network on your GPU (PyTorch CUDA).") `
-        -Url "https://www.python.org/downloads/release/python-3119/" `
-        -Steps @(
-            (T "1. Скачайте и запустите 'Windows installer (64-bit)' для Python 3.11 (или 3.10 / 3.12)." "1. Download and run 'Windows installer (64-bit)' for Python 3.11 (or 3.10 / 3.12)."),
-            (T "2. На первом экране установщика ОБЯЗАТЕЛЬНО поставьте галочку 'Add python.exe to PATH'." "2. On the first installer screen, check 'Add python.exe to PATH'."),
-            (T "3. Завершите установку и заново запустите setup.bat." "3. Finish installation and run setup.bat again.")
-        )
+if ($isInteractive -and (-not $InstallSilero) -and (-not $InstallPiper)) {
+    Write-Step (T "Выбор движков озвучки (TTS) — скачивание только по вашему желанию" "Choose TTS Engines — opt-in downloads only")
+    Write-Host ""
+    Write-Host "  [Windows SAPI]  $(T 'ВСЕГДА ДОСТУПЕН: 0 МБ диск | ~20 МБ ОЗУ | 0 VRAM | без Python' 'ALWAYS READY: 0 MB disk | ~20 MB RAM | 0 VRAM | zero Python')" -ForegroundColor Green
+    Write-Host "                  $(T 'Выхлоп: мгновенный старт (<50 мс), базовый системный голос Windows.' 'Result: instant startup (<50 ms), basic built-in Windows voice.')" -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "  [Silero GPU]    $(T 'Расход: ~2.5 ГБ диск (PyTorch CUDA + модель) | ~1–1.5 ГБ VRAM + ~500 МБ ОЗУ' 'Cost: ~2.5 GB disk (PyTorch CUDA + model) | ~1–1.5 GB VRAM + ~500 MB RAM')" -ForegroundColor Yellow
+    Write-Host "                  $(T 'Выхлоп: максимальное качество речи, живая интонация, 10 профилей (20–60 мс на GPU).' 'Result: best neural voice quality, natural intonation, 10 profiles (20–60 ms on GPU).')" -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "  [Piper ONNX]    $(T 'Расход: ~115 МБ диск (piper-tts + голос 63 МБ) | ~150–250 МБ ОЗУ | 0 VRAM' 'Cost: ~115 MB disk (piper-tts + 63 MB voice) | ~150–250 MB RAM | 0 VRAM')" -ForegroundColor Cyan
+    Write-Host "                  $(T 'Выхлоп: лёгкая и быстрая офлайн-нейросеть на CPU без нагрузки на видеокарту.' 'Result: lightweight fast offline CPU neural TTS with zero GPU load.')" -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "  $(T '(Любой движок и голос можно скачать или удалить позже прямо в Настройках.)' '(You can download or delete any engine/voice later directly inside Settings.)')" -ForegroundColor DarkGray
+    Write-Host ""
+
+    $wantSilero = Read-YesNo -Prompt (T "Хотите скачать Silero GPU/CPU (~2.5 ГБ на диске, максимальное качество)?" "Download Silero GPU/CPU (~2.5 GB disk, best neural quality)?") -DefaultYes $false
+    $wantPiper = Read-YesNo -Prompt (T "Хотите скачать Piper ONNX (~115 МБ на диске, 0 VRAM, быстрый CPU)?" "Download Piper ONNX (~115 MB disk, 0 VRAM, fast CPU neural)?") -DefaultYes $false
 }
-Write-Ok "$(T 'Найден Python' 'Found Python') $($pythonInfo.Version): $($pythonInfo.Executable)"
+
+$needPython = $wantSilero -or $wantPiper
+
+# 1. Check .NET SDK (Dev mode) and Python (only if Silero or Piper selected)
+Write-Step (T "Проверка окружения" "Checking environment")
+
+if ($needPython) {
+    $pythonInfo = Find-SupportedPython
+    if (-not $pythonInfo) {
+        Fail-WithGuide `
+            -Title (T "Не найден поддерживаемый Python (требуется 3.10, 3.11 или 3.12)." "Supported Python was not found (3.10, 3.11 or 3.12 required).") `
+            -Why (T "Python нужен для выбранных нейросетевых движков (Silero / Piper ONNX). Если хотите работать без Python, перезапустите настройку и откажитесь от загрузки моделей — Windows SAPI работает сразу без Python." "Python is required for the selected neural engines (Silero / Piper ONNX). To run without Python, re-run setup and skip downloads — Windows SAPI works immediately without Python.") `
+            -Url "https://www.python.org/downloads/release/python-3119/" `
+            -Steps @(
+                (T "1. Скачайте и запустите 'Windows installer (64-bit)' для Python 3.11 (или 3.10 / 3.12)." "1. Download and run 'Windows installer (64-bit)' for Python 3.11 (or 3.10 / 3.12)."),
+                (T "2. На первом экране установщика ОБЯЗАТЕЛЬНО поставьте галочку 'Add python.exe to PATH'." "2. On the first installer screen, check 'Add python.exe to PATH'."),
+                (T "3. Завершите установку и заново запустите setup.bat." "3. Finish installation and run setup.bat again.")
+            )
+    }
+    Write-Ok "$(T 'Найден Python' 'Found Python') $($pythonInfo.Version): $($pythonInfo.Executable)"
+}
+else {
+    Write-Ok (T "Нейросетевые движки не выбраны — используется встроенный Windows SAPI (Python не требуется)." "No neural engines selected — using built-in Windows SAPI (Python not required).")
+}
 
 if ($checkDotNetSdk) {
     $dotnetCmd = Get-Command "dotnet" -ErrorAction SilentlyContinue
-    $sdks = @()
     $hasSupportedSdk = $false
     if ($dotnetCmd) {
         $sdks = & dotnet --list-sdks 2>$null
@@ -307,96 +354,150 @@ else {
     Write-Ok (T "Автономная сборка: наличие .NET SDK не требуется." "Standalone Release mode: .NET SDK is not required.")
 }
 
-# 2. Isolated virtual environment worker/.venv
-Write-Step (T "Подготовка виртуального окружения worker/.venv" "Preparing virtual environment worker/.venv")
-if (-not (Test-Path $venvPython)) {
-    & $pythonInfo.Executable -m venv $venvDir
-    if ($LASTEXITCODE -ne 0) {
-        throw (T "Не удалось создать виртуальное окружение в $venvDir" "Failed to create virtual environment in $venvDir")
+# 2. Isolated virtual environment worker/.venv (only when Silero or Piper opted-in)
+if ($needPython) {
+    Write-Step (T "Подготовка виртуального окружения worker/.venv" "Preparing virtual environment worker/.venv")
+    if (-not (Test-Path $venvPython)) {
+        & $pythonInfo.Executable -m venv $venvDir
+        if ($LASTEXITCODE -ne 0) {
+            throw (T "Не удалось создать виртуальное окружение в $venvDir" "Failed to create virtual environment in $venvDir")
+        }
+        Write-Ok "$(T 'Создано окружение' 'Created environment') $venvDir"
     }
-    Write-Ok "$(T 'Создано окружение' 'Created environment') $venvDir"
-}
-else {
-    Write-Ok "$(T 'Виртуальное окружение уже существует' 'Virtual environment already exists'): $venvDir"
-}
-
-# 3. PyTorch (CUDA cu128), numpy, scipy, pymorphy3
-Write-Step (T "Проверка и установка PyTorch (CUDA cu128), numpy, scipy и pymorphy3" "Checking and installing PyTorch (CUDA cu128), numpy, scipy, and pymorphy3")
-$cudaReady = $false
-try {
-    $probe = & $venvPython -c "import torch, numpy, scipy, pymorphy3; print(torch.__version__); print(torch.cuda.is_available())" 2>$null
-    if ($LASTEXITCODE -eq 0 -and ($probe -join "`n") -match 'True') {
-        $cudaReady = $true
+    else {
+        Write-Ok "$(T 'Виртуальное окружение уже существует' 'Virtual environment already exists'): $venvDir"
     }
-}
-catch {
-}
-
-if (-not $cudaReady) {
-    Write-Host (T "Установка torch (cu128), numpy, scipy и pymorphy3..." "Installing torch (cu128), numpy, scipy, and pymorphy3...")
-    & $venvPython -m pip install --upgrade pip
-    & $venvPython -m pip install --upgrade torch --index-url https://download.pytorch.org/whl/cu128
-    if ($LASTEXITCODE -ne 0) {
-        throw (T "Ошибка установки PyTorch (cu128)." "Failed to install PyTorch (cu128).")
-    }
-    & $venvPython -m pip install --upgrade numpy scipy pymorphy3
-    if ($LASTEXITCODE -ne 0) {
-        throw (T "Ошибка установки numpy, scipy и pymorphy3." "Failed to install numpy, scipy, and pymorphy3.")
-    }
-}
-
-$cudaCheckOutput = & $venvPython -c "import torch; avail=torch.cuda.is_available(); name=torch.cuda.get_device_name(0) if avail else 'CPU only'; print(f'{torch.__version__}|{avail}|{name}')"
-if ($LASTEXITCODE -ne 0) {
-    throw (T "Не удалось импортировать torch из $venvPython" "Failed to import torch from $venvPython")
-}
-$parts = $cudaCheckOutput.Trim().Split('|')
-Write-Ok "PyTorch $($parts[0]), CUDA available: $($parts[1]), Device: $($parts[2])"
-if ($parts[1] -ne "True") {
-    Write-Warn (T "CUDA недоступна для PyTorch. Воркер будет работать в режиме CPU fallback." "CUDA is unavailable for PyTorch. Worker will run in CPU fallback mode.")
-}
-
-# 4. Download offline Silero models based on selected language
-Write-Step (T "Загрузка офлайн-моделей Silero в worker/models" "Downloading offline Silero models to worker/models")
-if (-not (Test-Path $modelsDir)) {
-    New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null
 }
 
 $needRussian = (-not $isEn) -or $IncludeRussian
 $needEnglish = $isEn -or $IncludeEnglish
 
-if ($needRussian) {
-    $ruModelPath = Join-Path $modelsDir "v5_ru.pt"
-    if (-not (Test-Path $ruModelPath) -or ((Get-Item $ruModelPath).Length -lt 10MB)) {
-        Write-Host (T "Скачивание v5_ru.pt (~140 МБ)..." "Downloading v5_ru.pt (~140 MB)...")
-        Download-FileWithProgress -Url "https://models.silero.ai/models/tts/ru/v5_ru.pt" -Destination $ruModelPath
-        Write-Ok "$(T 'Модель сохранена' 'Model saved'): $ruModelPath"
+# 3A. Optional Silero installation
+if ($wantSilero) {
+    Write-Step (T "Установка Silero: PyTorch, numpy, scipy, pymorphy3 и модели" "Installing Silero: PyTorch, numpy, scipy, pymorphy3, and models")
+    $torchReady = $false
+    try {
+        $probe = & $venvPython -c "import torch, numpy, scipy, pymorphy3; print(torch.__version__); print(torch.cuda.is_available())" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $torchReady = $true
+        }
     }
-    else {
-        Write-Ok "$(T 'Русская модель уже загружена' 'Russian model already present'): $ruModelPath"
+    catch {
+    }
+
+    if (-not $torchReady) {
+        $hasNvidia = $false
+        try {
+            $null = & nvidia-smi -L 2>$null
+            if ($LASTEXITCODE -eq 0) { $hasNvidia = $true }
+        }
+        catch {
+        }
+        $torchIndex = if ($hasNvidia) { "https://download.pytorch.org/whl/cu128" } else { "https://download.pytorch.org/whl/cpu" }
+        Write-Host (T "Установка torch ($torchIndex), numpy, scipy и pymorphy3..." "Installing torch ($torchIndex), numpy, scipy, and pymorphy3...")
+        & $venvPython -m pip install --upgrade pip
+        & $venvPython -m pip install --upgrade torch --index-url $torchIndex
+        if ($LASTEXITCODE -ne 0) {
+            throw (T "Ошибка установки PyTorch." "Failed to install PyTorch.")
+        }
+        & $venvPython -m pip install --upgrade numpy scipy pymorphy3
+        if ($LASTEXITCODE -ne 0) {
+            throw (T "Ошибка установки numpy, scipy и pymorphy3." "Failed to install numpy, scipy, and pymorphy3.")
+        }
+    }
+
+    $cudaCheckOutput = & $venvPython -c "import torch; avail=torch.cuda.is_available(); name=torch.cuda.get_device_name(0) if avail else 'CPU only'; print(f'{torch.__version__}|{avail}|{name}')"
+    if ($LASTEXITCODE -eq 0) {
+        $parts = $cudaCheckOutput.Trim().Split('|')
+        Write-Ok "PyTorch $($parts[0]), CUDA available: $($parts[1]), Device: $($parts[2])"
+    }
+
+    if (-not (Test-Path $modelsDir)) {
+        New-Item -ItemType Directory -Path $modelsDir -Force | Out-Null
+    }
+
+    if ($needRussian) {
+        $ruModelPath = Join-Path $modelsDir "v5_ru.pt"
+        if (-not (Test-Path $ruModelPath) -or ((Get-Item $ruModelPath).Length -lt 10MB)) {
+            Write-Host (T "Скачивание Silero v5_ru.pt (~145 МБ)..." "Downloading Silero v5_ru.pt (~145 MB)...")
+            Download-FileWithProgress -Url "https://models.silero.ai/models/tts/ru/v5_ru.pt" -Destination $ruModelPath
+            Write-Ok "$(T 'Модель сохранена' 'Model saved'): $ruModelPath"
+        }
+        else {
+            Write-Ok "$(T 'Русская модель Silero уже загружена' 'Russian Silero model already present'): $ruModelPath"
+        }
+    }
+
+    if ($needEnglish) {
+        $enModelPath = Join-Path $modelsDir "v3_en.pt"
+        if (-not (Test-Path $enModelPath) -or ((Get-Item $enModelPath).Length -lt 10MB)) {
+            Write-Host (T "Скачивание Silero v3_en.pt (~55 МБ)..." "Downloading Silero v3_en.pt (~55 MB)...")
+            Download-FileWithProgress -Url "https://models.silero.ai/models/tts/en/v3_en.pt" -Destination $enModelPath
+            Write-Ok "$(T 'Английская модель сохранена' 'English model saved'): $enModelPath"
+        }
+        else {
+            Write-Ok "$(T 'Английская модель Silero уже загружена' 'English Silero model already present'): $enModelPath"
+        }
     }
 }
 
-if ($needEnglish) {
-    $enModelPath = Join-Path $modelsDir "v3_en.pt"
-    if (-not (Test-Path $enModelPath) -or ((Get-Item $enModelPath).Length -lt 10MB)) {
-        Write-Host (T "Скачивание v3_en.pt (~55 МБ)..." "Downloading v3_en.pt (~55 MB)...")
-        Download-FileWithProgress -Url "https://models.silero.ai/models/tts/en/v3_en.pt" -Destination $enModelPath
-        Write-Ok "$(T 'Английская модель сохранена' 'English model saved'): $enModelPath"
+# 3B. Optional Piper ONNX installation (CPU-only, 0 VRAM)
+if ($wantPiper) {
+    Write-Step (T "Установка Piper ONNX (piper-tts, pymorphy3) и голосовой модели (~63 МБ)" "Installing Piper ONNX (piper-tts, pymorphy3) and voice model (~63 MB)")
+    $piperReady = $false
+    try {
+        $null = & $venvPython -c "import piper_tts, pymorphy3" 2>$null
+        if ($LASTEXITCODE -eq 0) { $piperReady = $true }
     }
-    else {
-        Write-Ok "$(T 'Английская модель уже загружена' 'English model already present'): $enModelPath"
+    catch {
+    }
+
+    if (-not $piperReady) {
+        & $venvPython -m pip install --upgrade piper-tts pymorphy3
+        if ($LASTEXITCODE -ne 0) {
+            throw (T "Ошибка установки piper-tts." "Failed to install piper-tts.")
+        }
+    }
+    Write-Ok (T "Пакет piper-tts установлен." "piper-tts package installed.")
+
+    if (-not (Test-Path $piperModelsDir)) {
+        New-Item -ItemType Directory -Path $piperModelsDir -Force | Out-Null
+    }
+
+    if ($needRussian) {
+        $ruOnnx = Join-Path $piperModelsDir "ru_RU-dmitri-medium.onnx"
+        $ruCfg = "$ruOnnx.json"
+        if (-not (Test-Path $ruOnnx)) {
+            Write-Host (T "Скачивание голоса Piper ru_RU-dmitri-medium (~63 МБ)..." "Downloading Piper voice ru_RU-dmitri-medium (~63 MB)...")
+            Download-FileWithProgress -Url "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx" -Destination $ruOnnx
+        }
+        if (-not (Test-Path $ruCfg)) {
+            Download-FileWithProgress -Url "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx.json" -Destination $ruCfg
+        }
+        Write-Ok "$(T 'Голос Piper RU готов' 'Piper RU voice ready'): $ruOnnx"
+    }
+
+    if ($needEnglish) {
+        $enOnnx = Join-Path $piperModelsDir "en_US-lessac-medium.onnx"
+        $enCfg = "$enOnnx.json"
+        if (-not (Test-Path $enOnnx)) {
+            Write-Host (T "Скачивание голоса Piper en_US-lessac-medium (~63 МБ)..." "Downloading Piper voice en_US-lessac-medium (~63 MB)...")
+            Download-FileWithProgress -Url "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx" -Destination $enOnnx
+        }
+        if (-not (Test-Path $enCfg)) {
+            Download-FileWithProgress -Url "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json" -Destination $enCfg
+        }
+        Write-Ok "$(T 'Голос Piper EN готов' 'Piper EN voice ready'): $enOnnx"
     }
 }
 
-# 5. Check VB-Audio Virtual Cable
+# 4. Check VB-Audio Virtual Cable
 Write-Step (T "Проверка драйвера VB-Audio Virtual Cable" "Checking VB-Audio Virtual Cable driver")
 $vbFound = $false
 
 try {
     $pnp = Get-PnpDevice -Status OK -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'VB-Audio|CABLE' }
-    if ($pnp) {
-        $vbFound = $true
-    }
+    if ($pnp) { $vbFound = $true }
 }
 catch {
 }
@@ -404,9 +505,7 @@ catch {
 if (-not $vbFound) {
     try {
         $wmiDevices = Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue
-        if ($wmiDevices | Where-Object { $_.Name -match 'VB-Audio|CABLE' }) {
-            $vbFound = $true
-        }
+        if ($wmiDevices | Where-Object { $_.Name -match 'VB-Audio|CABLE' }) { $vbFound = $true }
     }
     catch {
     }
@@ -415,9 +514,7 @@ if (-not $vbFound) {
 if (-not $vbFound) {
     $mmDevices = Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Enum\SWD\MMDEVAPI" -ErrorAction SilentlyContinue |
         ForEach-Object { (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).FriendlyName }
-    if ($mmDevices | Where-Object { $_ -match 'VB-Audio|CABLE Input|CABLE Output' }) {
-        $vbFound = $true
-    }
+    if ($mmDevices | Where-Object { $_ -match 'VB-Audio|CABLE Input|CABLE Output' }) { $vbFound = $true }
 }
 
 if ($vbFound) {
@@ -431,10 +528,9 @@ else {
     Write-Host "    $(T '1. Скачайте архив, распакуйте его и запустите VBCABLE_Setup_x64.exe от имени администратора.' '1. Download the archive, extract it, and run VBCABLE_Setup_x64.exe as Administrator.')" -ForegroundColor Yellow
     Write-Host "    $(T '2. Перезагрузите ПК после установки драйвера.' '2. Reboot your PC after installing the driver.')" -ForegroundColor Yellow
     Write-Host "    $(T '3. В Параметрах звука Windows выберите CABLE Output микрофоном по умолчанию.' '3. Set CABLE Output as your default recording microphone in Windows Sound settings.')" -ForegroundColor Yellow
-    Write-Host "  $(T '(Настройка продолжит сборку — после установки драйвера переустанавливать всё заново не нужно.)' '(Setup will continue building — no need to reinstall everything after installing the driver.)')" -ForegroundColor DarkGray
 }
 
-# 6. Build .NET Solution (source repository only)
+# 5. Build .NET Solution (source repository only)
 if ($needsBuild) {
     Write-Step (T "Сборка решения .NET (Release)" "Building .NET solution (Release)")
     & dotnet build $solutionPath -c Release
@@ -444,7 +540,23 @@ if ($needsBuild) {
     Write-Ok (T "Сборка Release успешно завершена." "Release build completed successfully.")
 }
 
-# 7. Persist initial language, TTS voice defaults, firstRunCompleted, and localized presets
+# 6. Persist initial language, chosen TTS provider, default speaker, firstRunCompleted, and localized presets
+$selectedProvider = if ($wantSilero) {
+    "SileroSidecar"
+}
+elseif ($wantPiper) {
+    "PiperOnnx"
+}
+else {
+    "WindowsSapi"
+}
+
+$selectedSpeaker = switch ($selectedProvider) {
+    "SileroSidecar" { if ($isEn) { "en_0" } else { "aidar" } }
+    "PiperOnnx"     { if ($isEn) { "en_US-lessac-medium" } else { "ru_RU-dmitri-medium" } }
+    default         { "default" }
+}
+
 $outputDir = if (-not [string]::IsNullOrWhiteSpace($TargetOutputDir) -and (Test-Path $TargetOutputDir)) {
     $TargetOutputDir
 }
@@ -464,38 +576,23 @@ if (Test-Path $outputDir) {
     if (-not (Test-Path $configsDir)) {
         New-Item -ItemType Directory -Path $configsDir -Force | Out-Null
     }
-    Write-Step (T "Применение постоянной языковой конфигурации ($($Language.ToUpperInvariant()))" "Applying permanent initial language configuration ($($Language.ToUpperInvariant()))")
+    Write-Step (T "Применение конфигурации ($($Language.ToUpperInvariant()), движок: $selectedProvider)" "Applying configuration ($($Language.ToUpperInvariant()), provider: $selectedProvider)")
 
     $settingsSource = if (Test-Path $outSettingsPath) { $outSettingsPath } elseif (Test-Path $srcSettingsPath) { $srcSettingsPath } else { $null }
     if ($settingsSource) {
         $settingsObj = Get-Content -Path $settingsSource -Raw -Encoding UTF8 | ConvertFrom-Json
     }
     else {
-        $settingsObj = [pscustomobject]@{
-            firstRunCompleted = $true
-            uiLanguage        = $Language
-            language          = $Language
-            speaker           = if ($isEn) { "en_0" } else { "aidar" }
-        }
+        $settingsObj = [pscustomobject]@{}
     }
     $settingsObj | Add-Member -NotePropertyName "firstRunCompleted" -NotePropertyValue $true -Force
     $settingsObj | Add-Member -NotePropertyName "uiLanguage" -NotePropertyValue $Language -Force
     $settingsObj | Add-Member -NotePropertyName "language" -NotePropertyValue $Language -Force
-
-    $ruSpeakerNames = @("aidar", "eugene", "baya", "kseniya", "xenia", "aidar_bass", "eugene_fast", "robot", "xenia_fast", "baya_soft")
-    if ($isEn) {
-        if ($ruSpeakerNames -contains $settingsObj.speaker) {
-            $settingsObj.speaker = "en_0"
-        }
-    }
-    else {
-        if ($settingsObj.speaker -like "en_*") {
-            $settingsObj.speaker = "aidar"
-        }
-    }
+    $settingsObj | Add-Member -NotePropertyName "provider" -NotePropertyValue $selectedProvider -Force
+    $settingsObj | Add-Member -NotePropertyName "speaker" -NotePropertyValue $selectedSpeaker -Force
 
     Save-Utf8Json -Data $settingsObj -Path $outSettingsPath
-    Write-Ok "$(T 'Сохранены настройки' 'Saved settings'): $outSettingsPath (uiLanguage=$Language, tts=$Language, speaker=$($settingsObj.speaker))"
+    Write-Ok "$(T 'Сохранены настройки' 'Saved settings'): $outSettingsPath (provider=$selectedProvider, lang=$Language, speaker=$selectedSpeaker)"
 
     if ($ResetPresets -or (Test-IsUntouchedDefaultPresets -PresetsFilePath $outPresetsPath)) {
         $presetsData = Get-DefaultPresetsData -English $isEn
@@ -507,7 +604,7 @@ if (Test-Path $outputDir) {
     }
 }
 
-# 8. Create shortcut next to scripts
+# 7. Create shortcut next to scripts
 $shortcutPath = Join-Path $repoRoot "Anti-Silence.lnk"
 if (Test-Path $exePath) {
     Write-Step (T "Создание ярлыка Anti-Silence.lnk" "Creating shortcut Anti-Silence.lnk")
@@ -524,7 +621,7 @@ if (Test-Path $exePath) {
 }
 
 Write-Host "`n$(T 'Настройка завершена! Запускайте приложение через ярлык Anti-Silence.lnk или напрямую:' 'Setup complete! Launch the app via Anti-Silence.lnk or directly:') $exePath" -ForegroundColor Green
-if ($FromAppFirstRun -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+if ($FromAppFirstRun -and $isInteractive) {
     Write-Host ""
     [void](Read-Host (T "Нажмите Enter, чтобы перейти к приложению" "Press Enter to continue to the application"))
 }

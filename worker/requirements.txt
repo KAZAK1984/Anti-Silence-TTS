@@ -1,6 +1,9 @@
-# Install PyTorch with CUDA 12.8 via:
+# Optional Silero GPU/CPU engine (install PyTorch CUDA 12.8 via):
 # pip install torch --index-url https://download.pytorch.org/whl/cu128
 torch>=2.6.0
 numpy>=1.26.0
 scipy>=1.13.0
 pymorphy3>=2.0.0
+
+# Optional lightweight CPU-only Piper ONNX engine (0 GB VRAM):
+piper-tts>=1.2.0

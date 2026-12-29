@@ -41,6 +41,7 @@ public partial class SettingsWindow : Window
     }
 
     private sealed record ProviderOption(TtsProviderKind Kind, string Label);
+    private sealed record SpeakerOption(string Id, string Label);
     private sealed record UiLangOption(string Code, string Label);
     private sealed record DeviceOption(string? Id, string Label);
     private sealed record HelpEntry(int TabIndex, string TabNameKey, FrameworkElement Target, string TitleKey, string BodyKey);
@@ -66,6 +67,8 @@ public partial class SettingsWindow : Window
 
     private readonly AudioMixerService _audioMixer;
     private readonly SileroProcessManager _processManager;
+    private readonly PiperProcessManager _piperProcessManager;
+    private readonly TtsModelManager _modelManager;
     private readonly SpeechCoordinatorService _speechCoordinator;
     private readonly JsonConfigStore _configStore;
     private readonly IAppLogger _logger;
@@ -86,6 +89,8 @@ public partial class SettingsWindow : Window
     private CaptureTarget _captureTarget = CaptureTarget.None;
     private bool _updatingPresetFields;
     private bool _suppressUiLangEvent;
+    private bool _suppressVoiceSelectionEvents;
+    private bool _isBusyModelOperation;
     private bool _helpOpen;
     private int _currentHelpIndex;
 
@@ -94,6 +99,8 @@ public partial class SettingsWindow : Window
         IReadOnlyList<PresetItem> currentPresets,
         AudioMixerService audioMixer,
         SileroProcessManager processManager,
+        PiperProcessManager piperProcessManager,
+        TtsModelManager modelManager,
         SpeechCoordinatorService speechCoordinator,
         BilingualSpellCheckService spellCheckService,
         JsonConfigStore configStore,
@@ -111,6 +118,8 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         _audioMixer = audioMixer;
         _processManager = processManager;
+        _piperProcessManager = piperProcessManager;
+        _modelManager = modelManager;
         _speechCoordinator = speechCoordinator;
         _configStore = configStore;
         _logger = logger;
@@ -133,11 +142,13 @@ public partial class SettingsWindow : Window
         PopulateStaticControls();
         LoadFromSettings(_workingSettings);
         RefreshAudioDevices();
-        UpdateWorkerStatus(_processManager.CurrentStatus);
+        RefreshModelAssetUi();
         UpdatePlayPresetButton(_speechCoordinator.IsSpeaking);
         RefreshStatsAndSystemInfo();
 
-        _processManager.StatusChanged += OnWorkerStatusChanged;
+        _processManager.StatusChanged += OnSileroWorkerStatusChanged;
+        _piperProcessManager.StatusChanged += OnPiperWorkerStatusChanged;
+        _audioMixer.DevicesChanged += OnAudioDevicesChanged;
         _speechCoordinator.SpeakingStateChanged += OnSpeakingStateChanged;
         _statsTracker.StatsChanged += OnStatsChanged;
     }
@@ -234,12 +245,22 @@ public partial class SettingsWindow : Window
 
     private void LoadFromSettings(AppSettings settings)
     {
-        ProviderCombo.SelectedValue = settings.Provider;
-        UpdateProviderInfo(settings.Provider);
-        LanguageCombo.SelectedItem = settings.Language is "en" ? "en" : "ru";
-        PopulateSpeakersForLanguage((string)LanguageCombo.SelectedItem, settings.Speaker);
-        SampleRateCombo.SelectedItem = settings.SampleRate is 24000 ? 24000 : 48000;
-        NormalizeTextCheck.IsChecked = settings.NormalizeText;
+        _suppressVoiceSelectionEvents = true;
+        try
+        {
+            ProviderCombo.SelectedValue = settings.Provider;
+            UpdateProviderInfo(settings.Provider);
+            LanguageCombo.SelectedItem = settings.Language is "en" ? "en" : "ru";
+            PopulateSpeakersForProviderAndLanguage(settings.Provider, (string)LanguageCombo.SelectedItem, settings.Speaker);
+            SampleRateCombo.SelectedItem = settings.SampleRate is 24000 ? 24000 : 48000;
+            NormalizeTextCheck.IsChecked = settings.NormalizeText;
+        }
+        finally
+        {
+            _suppressVoiceSelectionEvents = false;
+        }
+
+        RefreshModelAssetUi();
 
         MicPassthroughCheck.IsChecked = settings.MicPassthroughEnabled;
         SelfMonitorCheck.IsChecked = settings.SelfMonitorEnabled;
@@ -255,6 +276,10 @@ public partial class SettingsWindow : Window
         PttEnabledCheck.IsChecked = settings.PttEnabled;
         PttPreDelayBox.Text = settings.PttPreDelayMs.ToString(CultureInfo.InvariantCulture);
         PttPostDelayBox.Text = settings.PttPostDelayMs.ToString(CultureInfo.InvariantCulture);
+
+        var isAutoStartRegistered = StartupManagerService.IsRegistered();
+        StartWithWindowsCheck.IsChecked = isAutoStartRegistered;
+        _workingSettings.StartWithWindows = isAutoStartRegistered;
 
         RefreshHotkeyButtonLabels();
 
@@ -273,16 +298,28 @@ public partial class SettingsWindow : Window
         var normalized = LocalizationService.NormalizeCode(langCode);
         _workingSettings.UiLanguage = normalized;
 
-        var currentProvider = ProviderCombo.SelectedValue is TtsProviderKind kind ? kind : _workingSettings.Provider;
+        var currentProvider = GetSelectedProvider();
+        var currentLang = GetSelectedLanguage();
+        var currentSpeaker = GetSelectedSpeakerId(currentProvider, currentLang);
         _workingSettings.PhysicalMicDeviceId = MicDeviceCombo.SelectedValue as string;
         _workingSettings.VirtualCableDeviceId = CableDeviceCombo.SelectedValue as string;
         _workingSettings.MonitorDeviceId = MonitorDeviceCombo.SelectedValue as string;
 
         _onUiLanguageChanged?.Invoke(normalized);
 
-        RefreshProviderOptions(currentProvider);
-        UpdateProviderInfo(currentProvider);
-        UpdateWorkerStatus(_processManager.CurrentStatus);
+        _suppressVoiceSelectionEvents = true;
+        try
+        {
+            RefreshProviderOptions(currentProvider);
+            UpdateProviderInfo(currentProvider);
+            PopulateSpeakersForProviderAndLanguage(currentProvider, currentLang, currentSpeaker);
+        }
+        finally
+        {
+            _suppressVoiceSelectionEvents = false;
+        }
+
+        RefreshModelAssetUi();
         UpdatePlayPresetButton(_speechCoordinator.IsSpeaking);
         RefreshAudioDevices();
         RefreshHotkeyButtonLabels();
@@ -355,20 +392,116 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void PopulateSpeakersForLanguage(string lang, string? currentSpeaker = null)
-    {
-        var list = lang == "en" ? EnglishSpeakers : RussianSpeakers;
-        SpeakerCombo.ItemsSource = list;
+    private TtsProviderKind GetSelectedProvider() =>
+        ProviderCombo.SelectedValue is TtsProviderKind kind ? kind : _workingSettings.Provider;
 
-        if (!string.IsNullOrWhiteSpace(currentSpeaker))
+    private string GetSelectedLanguage() =>
+        LanguageCombo.SelectedItem is string lang && lang == "en" ? "en" : "ru";
+
+    private string GetSelectedSpeakerId(TtsProviderKind provider, string lang)
+    {
+        if (SpeakerCombo.SelectedValue is string val && !string.IsNullOrWhiteSpace(val))
         {
-            if (list.Contains(currentSpeaker))
+            return val.Trim();
+        }
+
+        if (SpeakerCombo.SelectedItem is SpeakerOption opt)
+        {
+            return opt.Id;
+        }
+
+        if (SpeakerCombo.SelectedItem is string str && !string.IsNullOrWhiteSpace(str))
+        {
+            return str.Trim();
+        }
+
+        if (provider == TtsProviderKind.SileroSidecar && !string.IsNullOrWhiteSpace(SpeakerCombo.Text))
+        {
+            return SpeakerCombo.Text.Trim();
+        }
+
+        return provider switch
+        {
+            TtsProviderKind.PiperOnnx => PiperVoiceCatalog.GetDefaultVoice(lang),
+            TtsProviderKind.WindowsSapi => SapiTtsProvider.GetInstalledVoices(lang).FirstOrDefault()?.Name ?? "default",
+            _ => lang == "en" ? "en_0" : "aidar"
+        };
+    }
+
+    private void PopulateSpeakersForProviderAndLanguage(TtsProviderKind provider, string lang, string? currentSpeaker = null)
+    {
+        SpeakerCombo.ItemsSource = null;
+
+        if (provider == TtsProviderKind.SileroSidecar)
+        {
+            SpeakerCombo.DisplayMemberPath = string.Empty;
+            SpeakerCombo.SelectedValuePath = string.Empty;
+            SpeakerCombo.IsEditable = true;
+            var list = lang == "en" ? EnglishSpeakers : RussianSpeakers;
+            SpeakerCombo.ItemsSource = list;
+
+            if (!string.IsNullOrWhiteSpace(currentSpeaker) && list.Contains(currentSpeaker))
             {
                 SpeakerCombo.SelectedItem = currentSpeaker;
+                SpeakerCombo.Text = currentSpeaker;
             }
-            SpeakerCombo.Text = currentSpeaker;
+            else if (!string.IsNullOrWhiteSpace(currentSpeaker) && !currentSpeaker.Contains('-', StringComparison.Ordinal) && !currentSpeaker.Contains(' ', StringComparison.Ordinal))
+            {
+                SpeakerCombo.Text = currentSpeaker;
+            }
+            else
+            {
+                SpeakerCombo.SelectedIndex = 0;
+            }
+            return;
         }
-        else
+
+        if (provider == TtsProviderKind.PiperOnnx)
+        {
+            SpeakerCombo.IsEditable = false;
+            var downloaded = _modelManager.GetDownloadedPiperVoiceIds(_workingSettings.CustomWorkerScriptPath);
+            var voices = PiperVoiceCatalog.GetVoicesForLanguage(lang);
+            var options = voices.Select(v =>
+            {
+                var badge = downloaded.Contains(v.VoiceId)
+                    ? "[✓]"
+                    : $"(~{v.EstimatedMb} MB)";
+                return new SpeakerOption(v.VoiceId, $"{v.DisplayName} {badge}");
+            }).ToList();
+
+            SpeakerCombo.DisplayMemberPath = nameof(SpeakerOption.Label);
+            SpeakerCombo.SelectedValuePath = nameof(SpeakerOption.Id);
+            SpeakerCombo.ItemsSource = options;
+
+            var targetId = PiperVoiceCatalog.ResolvePiperVoiceId(currentSpeaker, lang);
+            if (options.Any(o => string.Equals(o.Id, targetId, StringComparison.OrdinalIgnoreCase)))
+            {
+                SpeakerCombo.SelectedValue = targetId;
+            }
+            else if (options.Count > 0)
+            {
+                SpeakerCombo.SelectedIndex = 0;
+            }
+            return;
+        }
+
+        // Windows SAPI
+        SpeakerCombo.IsEditable = false;
+        var sapiVoices = SapiTtsProvider.GetInstalledVoices(lang);
+        var sapiOptions = sapiVoices.Count > 0
+            ? sapiVoices.Select(v => new SpeakerOption(v.Name, $"{v.Name} ({v.Culture})")).ToList()
+            : [new SpeakerOption("default", L("Settings.Model.NoSapiVoices"))];
+
+        SpeakerCombo.DisplayMemberPath = nameof(SpeakerOption.Label);
+        SpeakerCombo.SelectedValuePath = nameof(SpeakerOption.Id);
+        SpeakerCombo.ItemsSource = sapiOptions;
+
+        if (!string.IsNullOrWhiteSpace(currentSpeaker) &&
+            sapiOptions.Any(o => string.Equals(o.Id, currentSpeaker, StringComparison.OrdinalIgnoreCase)))
+        {
+            SpeakerCombo.SelectedValue = currentSpeaker;
+        }
+        else if (sapiOptions.Count > 0)
         {
             SpeakerCombo.SelectedIndex = 0;
         }
@@ -376,18 +509,27 @@ public partial class SettingsWindow : Window
 
     private void ProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ProviderCombo.SelectedValue is TtsProviderKind kind)
+        if (_suppressVoiceSelectionEvents) return;
+        if (ProviderCombo.SelectedValue is not TtsProviderKind kind) return;
+
+        UpdateProviderInfo(kind);
+        var lang = GetSelectedLanguage();
+
+        _suppressVoiceSelectionEvents = true;
+        try
         {
-            UpdateProviderInfo(kind);
+            PopulateSpeakersForProviderAndLanguage(kind, lang);
         }
+        finally
+        {
+            _suppressVoiceSelectionEvents = false;
+        }
+
+        RefreshModelAssetUi();
     }
 
     private void UpdateProviderInfo(TtsProviderKind kind)
     {
-        ProviderStubBanner.Visibility = kind == TtsProviderKind.SileroSidecar
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-
         var prefix = kind switch
         {
             TtsProviderKind.WindowsSapi => "Settings.ProviderInfo.Sapi",
@@ -399,13 +541,289 @@ public partial class SettingsWindow : Window
         ProviderSpeedText.Text = L($"{prefix}.Speed");
         ProviderResourcesText.Text = L($"{prefix}.Resources");
         ProviderSummaryText.Text = L($"{prefix}.Summary");
+        SampleRateCombo.IsEnabled = kind != TtsProviderKind.PiperOnnx;
     }
 
     private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (LanguageCombo.SelectedItem is string lang)
+        if (_suppressVoiceSelectionEvents) return;
+        if (LanguageCombo.SelectedItem is not string lang) return;
+
+        var provider = GetSelectedProvider();
+        _suppressVoiceSelectionEvents = true;
+        try
         {
-            PopulateSpeakersForLanguage(lang);
+            PopulateSpeakersForProviderAndLanguage(provider, lang);
+        }
+        finally
+        {
+            _suppressVoiceSelectionEvents = false;
+        }
+
+        RefreshModelAssetUi();
+    }
+
+    private void SpeakerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressVoiceSelectionEvents) return;
+        RefreshModelAssetUi();
+    }
+
+    private void RefreshModelAssetUi()
+    {
+        if (ModelAssetStatusText is null || WorkerStatusText is null) return;
+
+        var provider = GetSelectedProvider();
+        var lang = GetSelectedLanguage();
+        var speaker = GetSelectedSpeakerId(provider, lang);
+        var asset = _modelManager.GetAssetStatus(
+            provider,
+            lang,
+            speaker,
+            _workingSettings.CustomPythonPath,
+            _workingSettings.CustomWorkerScriptPath);
+
+        if (!_isBusyModelOperation)
+        {
+            WorkerStatusText.Text = provider switch
+            {
+                TtsProviderKind.WindowsSapi => L("Worker.Status.SapiReady"),
+                TtsProviderKind.PiperOnnx => FormatEngineStatus(TtsProviderKind.PiperOnnx, _piperProcessManager.CurrentStatus),
+                _ => FormatEngineStatus(TtsProviderKind.SileroSidecar, _processManager.CurrentStatus)
+            };
+        }
+
+        if (provider == TtsProviderKind.WindowsSapi)
+        {
+            ModelAssetStatusText.Foreground = asset.IsReadyToUse
+                ? new SolidColorBrush(Color.FromRgb(74, 222, 128))
+                : new SolidColorBrush(Color.FromRgb(252, 211, 77));
+            ModelAssetStatusText.Text = asset.IsReadyToUse
+                ? LF("Settings.Model.SapiBuiltin", asset.InstalledModelsCountForProvider)
+                : L("Settings.Model.NoSapiVoices");
+
+            RestartWorkerButton.Visibility = Visibility.Collapsed;
+            DownloadModelButton.Visibility = Visibility.Collapsed;
+            DeleteModelButton.Visibility = Visibility.Collapsed;
+            TestVoiceButton.IsEnabled = !_isBusyModelOperation && asset.IsReadyToUse;
+            return;
+        }
+
+        RestartWorkerButton.Visibility = Visibility.Visible;
+        RestartWorkerButton.IsEnabled = !_isBusyModelOperation && asset.IsReadyToUse;
+        TestVoiceButton.IsEnabled = !_isBusyModelOperation;
+
+        if (asset.IsReadyToUse)
+        {
+            var fileName = !string.IsNullOrWhiteSpace(asset.ModelFilePath)
+                ? System.IO.Path.GetFileName(asset.ModelFilePath)
+                : speaker;
+            var mb = asset.InstalledModelBytes / (1024.0 * 1024.0);
+            ModelAssetStatusText.Foreground = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+            ModelAssetStatusText.Text = LF("Settings.Model.InstalledFormat", fileName, mb);
+            DownloadModelButton.Visibility = Visibility.Collapsed;
+            DeleteModelButton.Visibility = Visibility.Visible;
+            DeleteModelButton.IsEnabled = !_isBusyModelOperation;
+        }
+        else if (asset.IsModelDownloaded && !asset.IsPackageInstalled)
+        {
+            ModelAssetStatusText.Foreground = new SolidColorBrush(Color.FromRgb(252, 211, 77));
+            ModelAssetStatusText.Text = LF("Settings.Model.PackageMissingFormat", asset.EstimatedDownloadMb);
+            DownloadModelButton.Visibility = Visibility.Visible;
+            DownloadModelButton.IsEnabled = !_isBusyModelOperation;
+            DeleteModelButton.Visibility = Visibility.Visible;
+            DeleteModelButton.IsEnabled = !_isBusyModelOperation;
+        }
+        else
+        {
+            ModelAssetStatusText.Foreground = new SolidColorBrush(Color.FromRgb(252, 211, 77));
+            ModelAssetStatusText.Text = LF("Settings.Model.NotDownloadedFormat", asset.EstimatedDownloadMb);
+            DownloadModelButton.Visibility = Visibility.Visible;
+            DownloadModelButton.IsEnabled = !_isBusyModelOperation;
+            DeleteModelButton.Visibility = asset.IsPackageInstalled ? Visibility.Visible : Visibility.Collapsed;
+            DeleteModelButton.IsEnabled = !_isBusyModelOperation;
+        }
+    }
+
+    private string GetProviderShortName(TtsProviderKind provider) => provider switch
+    {
+        TtsProviderKind.PiperOnnx => "Piper ONNX",
+        TtsProviderKind.WindowsSapi => "Windows SAPI",
+        _ => "Silero"
+    };
+
+    private async Task<bool> DownloadAssetAsync(TtsProviderKind provider, string lang, string speaker)
+    {
+        if (provider == TtsProviderKind.WindowsSapi) return true;
+
+        _isBusyModelOperation = true;
+        RefreshModelAssetUi();
+
+        var progress = new Progress<string>(msg =>
+        {
+            WorkerStatusText.Text = msg;
+        });
+
+        try
+        {
+            await _modelManager.EnsureDownloadedAsync(
+                provider,
+                lang,
+                speaker,
+                progress,
+                _workingSettings.CustomPythonPath,
+                _workingSettings.CustomWorkerScriptPath);
+
+            _suppressVoiceSelectionEvents = true;
+            try
+            {
+                PopulateSpeakersForProviderAndLanguage(provider, lang, speaker);
+            }
+            finally
+            {
+                _suppressVoiceSelectionEvents = false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Models", $"Failed to download {provider} ({lang}/{speaker})", ex);
+            MessageBox.Show(
+                LF("Settings.Model.DownloadError", ex.Message),
+                "Anti-Silence",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return false;
+        }
+        finally
+        {
+            _isBusyModelOperation = false;
+            RefreshModelAssetUi();
+        }
+    }
+
+    private async Task<bool> EnsureAssetReadyWithPromptAsync(TtsProviderKind provider, string lang, string speaker)
+    {
+        if (provider == TtsProviderKind.WindowsSapi) return true;
+
+        var asset = _modelManager.GetAssetStatus(
+            provider,
+            lang,
+            speaker,
+            _workingSettings.CustomPythonPath,
+            _workingSettings.CustomWorkerScriptPath);
+
+        if (asset.IsReadyToUse) return true;
+
+        var answer = MessageBox.Show(
+            LF("Settings.Model.DownloadPrompt", GetProviderShortName(provider), asset.EstimatedDownloadMb),
+            "Anti-Silence",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+        {
+            return false;
+        }
+
+        return await DownloadAssetAsync(provider, lang, speaker);
+    }
+
+    private async void DownloadModelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusyModelOperation) return;
+        var provider = GetSelectedProvider();
+        var lang = GetSelectedLanguage();
+        var speaker = GetSelectedSpeakerId(provider, lang);
+        await DownloadAssetAsync(provider, lang, speaker);
+    }
+
+    private async void DeleteModelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusyModelOperation) return;
+
+        var provider = GetSelectedProvider();
+        if (provider == TtsProviderKind.WindowsSapi) return;
+
+        var lang = GetSelectedLanguage();
+        var speaker = GetSelectedSpeakerId(provider, lang);
+        var asset = _modelManager.GetAssetStatus(
+            provider,
+            lang,
+            speaker,
+            _workingSettings.CustomPythonPath,
+            _workingSettings.CustomWorkerScriptPath);
+
+        var confirm = MessageBox.Show(
+            LF("Settings.Model.DeleteConfirm", GetProviderShortName(provider), asset.SpeakerOrVoice),
+            "Anti-Silence",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        _isBusyModelOperation = true;
+        RefreshModelAssetUi();
+
+        try
+        {
+            if (provider == TtsProviderKind.SileroSidecar)
+            {
+                await _processManager.StopAsync();
+            }
+            else if (provider == TtsProviderKind.PiperOnnx)
+            {
+                await _piperProcessManager.StopAsync();
+            }
+
+            var remaining = _modelManager.DeleteModel(provider, lang, speaker, _workingSettings.CustomWorkerScriptPath);
+
+            var updatedStatus = _modelManager.GetAssetStatus(
+                provider,
+                lang,
+                speaker,
+                _workingSettings.CustomPythonPath,
+                _workingSettings.CustomWorkerScriptPath);
+
+            if (remaining == 0 && updatedStatus.IsPackageInstalled)
+            {
+                var pkgPrompt = MessageBox.Show(
+                    LF("Settings.Model.UninstallPackagePrompt", GetProviderShortName(provider)),
+                    "Anti-Silence",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (pkgPrompt == MessageBoxResult.Yes)
+                {
+                    var progress = new Progress<string>(msg => WorkerStatusText.Text = msg);
+                    await _modelManager.UninstallProviderPackageAsync(
+                        provider,
+                        progress,
+                        _workingSettings.CustomPythonPath,
+                        _workingSettings.CustomWorkerScriptPath);
+                }
+            }
+
+            _suppressVoiceSelectionEvents = true;
+            try
+            {
+                PopulateSpeakersForProviderAndLanguage(provider, lang, speaker);
+            }
+            finally
+            {
+                _suppressVoiceSelectionEvents = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Models", $"Failed to delete {provider} model", ex);
+            MessageBox.Show(ex.Message, "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            _isBusyModelOperation = false;
+            RefreshModelAssetUi();
         }
     }
 
@@ -428,14 +846,13 @@ public partial class SettingsWindow : Window
         RefreshAudioDevices();
     }
 
-    private void TestVoiceButton_Click(object sender, RoutedEventArgs e)
+    private async void TestVoiceButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusyModelOperation) return;
         if (!TryBuildSettingsFromUi(out var temp)) return;
-        if (temp.Provider != TtsProviderKind.SileroSidecar)
-        {
-            MessageBox.Show(L("Settings.ProviderStubPopup"), "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
+
+        var ready = await EnsureAssetReadyWithPromptAsync(temp.Provider, temp.Language, temp.Speaker);
+        if (!ready) return;
 
         var sample = temp.Language == "en"
             ? L("Settings.TestPhraseEn")
@@ -446,10 +863,21 @@ public partial class SettingsWindow : Window
 
     private async void RestartWorkerButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusyModelOperation) return;
+        var provider = GetSelectedProvider();
+        if (provider == TtsProviderKind.WindowsSapi) return;
+
         RestartWorkerButton.IsEnabled = false;
         try
         {
-            await _processManager.RestartAsync();
+            if (provider == TtsProviderKind.PiperOnnx)
+            {
+                await _piperProcessManager.RestartAsync();
+            }
+            else
+            {
+                await _processManager.RestartAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -457,7 +885,7 @@ public partial class SettingsWindow : Window
         }
         finally
         {
-            RestartWorkerButton.IsEnabled = true;
+            RefreshModelAssetUi();
         }
     }
 
@@ -985,13 +1413,12 @@ public partial class SettingsWindow : Window
         result.UiLanguage = UiLanguageCombo.SelectedValue is string uiLang
             ? LocalizationService.NormalizeCode(uiLang)
             : _workingSettings.UiLanguage;
-        result.Provider = ProviderCombo.SelectedValue is TtsProviderKind kind ? kind : TtsProviderKind.SileroSidecar;
-        result.Language = LanguageCombo.SelectedItem as string ?? "ru";
-        result.Speaker = string.IsNullOrWhiteSpace(SpeakerCombo.Text)
-            ? (result.Language == "en" ? "en_0" : "aidar")
-            : SpeakerCombo.Text.Trim();
+        result.Provider = GetSelectedProvider();
+        result.Language = GetSelectedLanguage();
+        result.Speaker = GetSelectedSpeakerId(result.Provider, result.Language);
         result.SampleRate = SampleRateCombo.SelectedItem is int sr ? sr : 48000;
         result.NormalizeText = NormalizeTextCheck.IsChecked == true;
+        result.StartWithWindows = StartWithWindowsCheck.IsChecked == true;
 
         result.PhysicalMicDeviceId = MicDeviceCombo.SelectedValue as string;
         result.VirtualCableDeviceId = CableDeviceCombo.SelectedValue as string;
@@ -1046,9 +1473,40 @@ public partial class SettingsWindow : Window
         return false;
     }
 
-    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isBusyModelOperation) return;
         if (!TryBuildSettingsFromUi(out var updated)) return;
+
+        if (updated.Provider != TtsProviderKind.WindowsSapi)
+        {
+            var asset = _modelManager.GetAssetStatus(
+                updated.Provider,
+                updated.Language,
+                updated.Speaker,
+                updated.CustomPythonPath,
+                updated.CustomWorkerScriptPath);
+
+            if (!asset.IsReadyToUse)
+            {
+                var answer = MessageBox.Show(
+                    LF("Settings.Model.DownloadPrompt", GetProviderShortName(updated.Provider), asset.EstimatedDownloadMb),
+                    "Anti-Silence",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+
+                if (answer == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (answer == MessageBoxResult.Yes)
+                {
+                    var ok = await DownloadAssetAsync(updated.Provider, updated.Language, updated.Speaker);
+                    if (!ok) return;
+                }
+            }
+        }
 
         var presetsList = _workingPresets
             .Where(p => !string.IsNullOrWhiteSpace(p.Text))
@@ -1067,14 +1525,31 @@ public partial class SettingsWindow : Window
         e.Handled = true;
     }
 
-    private void OnWorkerStatusChanged(SileroWorkerStatus status)
+    private void OnSileroWorkerStatusChanged(SileroWorkerStatus status)
     {
-        Dispatcher.BeginInvoke(() => UpdateWorkerStatus(status));
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (GetSelectedProvider() == TtsProviderKind.SileroSidecar)
+            {
+                RefreshModelAssetUi();
+            }
+        });
     }
 
-    private void UpdateWorkerStatus(SileroWorkerStatus status)
+    private void OnPiperWorkerStatusChanged(SileroWorkerStatus status)
     {
-        WorkerStatusText.Text = FormatWorkerStatus(status);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (GetSelectedProvider() == TtsProviderKind.PiperOnnx)
+            {
+                RefreshModelAssetUi();
+            }
+        });
+    }
+
+    private void OnAudioDevicesChanged()
+    {
+        Dispatcher.BeginInvoke(RefreshAudioDevices);
     }
 
     private void OnSpeakingStateChanged(bool isSpeaking)
@@ -1282,7 +1757,9 @@ public partial class SettingsWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         SetCaptureTarget(CaptureTarget.None);
-        _processManager.StatusChanged -= OnWorkerStatusChanged;
+        _processManager.StatusChanged -= OnSileroWorkerStatusChanged;
+        _piperProcessManager.StatusChanged -= OnPiperWorkerStatusChanged;
+        _audioMixer.DevicesChanged -= OnAudioDevicesChanged;
         _speechCoordinator.SpeakingStateChanged -= OnSpeakingStateChanged;
         _statsTracker.StatsChanged -= OnStatsChanged;
     }

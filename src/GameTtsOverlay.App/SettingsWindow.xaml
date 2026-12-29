@@ -272,19 +272,6 @@
                                     <ComboBox x:Name="ProviderCombo" SelectionChanged="ProviderCombo_SelectionChanged" />
                                 </StackPanel>
 
-                                <Border x:Name="ProviderStubBanner"
-                                        Visibility="Collapsed"
-                                        Background="#3B2314"
-                                        BorderBrush="#F59E0B"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="10,7"
-                                        Margin="0,0,0,8">
-                                    <TextBlock Text="{DynamicResource Loc.Settings.ProviderStubWarning}"
-                                               Foreground="#FCD34D"
-                                               TextWrapping="Wrap" />
-                                </Border>
-
                                 <!-- Provider Details Card (Quality, Speed, PC Resources) -->
                                 <Border x:Name="ProviderAboutBox"
                                         Background="#182030"
@@ -350,7 +337,7 @@
 
                                     <StackPanel x:Name="SpeakerSection" Grid.Column="2">
                                         <TextBlock Text="{DynamicResource Loc.Settings.SpeakerLabel}" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                        <ComboBox x:Name="SpeakerCombo" IsEditable="True" />
+                                        <ComboBox x:Name="SpeakerCombo" IsEditable="True" SelectionChanged="SpeakerCombo_SelectionChanged" />
                                     </StackPanel>
 
                                     <StackPanel x:Name="SampleRateSection" Grid.Column="4">
@@ -371,11 +358,14 @@
                                         Padding="12">
                                     <StackPanel>
                                         <TextBlock Text="{DynamicResource Loc.Settings.WorkerBoxTitle}" FontWeight="SemiBold" Margin="0,0,0,6" />
-                                        <TextBlock x:Name="WorkerStatusText" Text="..." Foreground="#93C5FD" TextWrapping="Wrap" Margin="0,0,0,10" />
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="TestVoiceButton" Content="{DynamicResource Loc.Settings.TestVoiceButton}" Click="TestVoiceButton_Click" Margin="0,0,8,0" Background="#2563EB" BorderBrush="#3B82F6" />
-                                            <Button x:Name="RestartWorkerButton" Content="{DynamicResource Loc.Settings.RestartWorkerButton}" Click="RestartWorkerButton_Click" />
-                                        </StackPanel>
+                                        <TextBlock x:Name="WorkerStatusText" Text="..." Foreground="#93C5FD" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                        <TextBlock x:Name="ModelAssetStatusText" Text="..." Foreground="#94A3B8" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                        <WrapPanel Orientation="Horizontal">
+                                            <Button x:Name="TestVoiceButton" Content="{DynamicResource Loc.Settings.TestVoiceButton}" Click="TestVoiceButton_Click" Margin="0,0,8,4" Background="#2563EB" BorderBrush="#3B82F6" />
+                                            <Button x:Name="RestartWorkerButton" Content="{DynamicResource Loc.Settings.RestartWorkerButton}" Click="RestartWorkerButton_Click" Margin="0,0,8,4" />
+                                            <Button x:Name="DownloadModelButton" Content="{DynamicResource Loc.Settings.Model.DownloadButton}" Click="DownloadModelButton_Click" Margin="0,0,8,4" Background="#166534" BorderBrush="#22C55E" Foreground="#DCFCE7" Visibility="Collapsed" />
+                                            <Button x:Name="DeleteModelButton" Content="{DynamicResource Loc.Settings.Model.DeleteButton}" Click="DeleteModelButton_Click" Margin="0,0,0,4" Background="#7F1D1D" BorderBrush="#EF4444" Foreground="#FEE2E2" Visibility="Collapsed" />
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -761,6 +751,10 @@
                                                 </Hyperlink>
                                             </TextBlock>
                                         </Grid>
+
+                                        <CheckBox x:Name="StartWithWindowsCheck"
+                                                  Content="{DynamicResource Loc.Settings.Sys.StartWithWindows}"
+                                                  Margin="0,0,0,10" />
 
                                         <StackPanel Orientation="Horizontal">
                                             <Button Content="{DynamicResource Loc.Settings.Sys.OpenConfigFolder}"

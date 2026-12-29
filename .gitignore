@@ -10,6 +10,8 @@ obj/
 worker/.venv/
 worker/__pycache__/
 worker/models/*.pt
+worker/models/*.download
+worker/models/piper/
 !worker/models/.gitkeep
 
 # Local user settings overrides if desired

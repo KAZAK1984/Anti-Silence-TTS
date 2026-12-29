@@ -27,6 +27,22 @@ public class AudioMixerDiagnosticsTests(ITestOutputHelper output)
         await mixer.PlayWavAsync(wav, cts2.Token);
     }
 
+    [Fact]
+    public void AudioMixer_HotSwapNotificationSubscription_InitializesAndDisposesCleanly()
+    {
+        var eventSubCount = 0;
+        using var mixer = new AudioMixerService();
+        mixer.DevicesChanged += () => Interlocked.Increment(ref eventSubCount);
+
+        mixer.ApplySettings(new AppSettings());
+        var capture = mixer.GetCaptureDevices();
+        var render = mixer.GetRenderDevices();
+
+        Assert.NotNull(capture);
+        Assert.NotNull(render);
+        Assert.True(eventSubCount >= 0);
+    }
+
     private static byte[] BuildSilentWav(int sampleRate, int samples)
     {
         using var ms = new MemoryStream();

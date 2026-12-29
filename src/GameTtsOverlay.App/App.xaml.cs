@@ -35,6 +35,8 @@ public partial class App : Application
 
     private TtsLruCache? _cache;
     private SileroProcessManager? _processManager;
+    private PiperProcessManager? _piperProcessManager;
+    private TtsModelManager? _modelManager;
     private AudioMixerService? _audioMixer;
     private PttController? _pttController;
     private WindowFocusService? _focusService;
@@ -107,10 +109,7 @@ public partial class App : Application
             ApplyToResources(Resources);
             _trayManager?.RefreshLocalization();
             _overlayWindow?.RefreshLocalizedLabels();
-            if (_processManager is not null)
-            {
-                _trayManager?.UpdateState(FormatWorkerStatus(_processManager.CurrentStatus), _settings.MicPassthroughEnabled, _settings.PttEnabled);
-            }
+            _trayManager?.UpdateState(FormatActiveEngineStatus(), _settings.MicPassthroughEnabled, _settings.PttEnabled);
         });
 
         DispatcherUnhandledException += (_, args) =>
@@ -123,6 +122,8 @@ public partial class App : Application
 
         _cache = new TtsLruCache(_settings.CacheMaxItems, (long)_settings.CacheMaxMegabytes * 1024 * 1024);
         _cache.CacheHit += () => _statsTracker?.RecordCacheHit();
+        _modelManager = new TtsModelManager(_logger);
+
         _processManager = new SileroProcessManager(logger: _logger);
         _processManager.Configure(
             _settings.WorkerPort,
@@ -131,18 +132,30 @@ public partial class App : Application
             _settings.CustomPythonPath,
             _settings.CustomWorkerScriptPath);
 
+        _piperProcessManager = new PiperProcessManager(logger: _logger);
+        _piperProcessManager.Configure(
+            _settings.PiperWorkerPort,
+            PiperVoiceCatalog.ResolvePiperVoiceId(_settings.Speaker, _settings.Language),
+            _settings.CustomPythonPath);
+
         ITtsProvider[] providers =
         [
             new SileroSidecarTtsProvider(_processManager, _cache, logger: _logger),
-            new SapiTtsProvider(),
-            new PiperOnnxTtsProvider()
+            new SapiTtsProvider(_cache, _logger),
+            new PiperOnnxTtsProvider(_piperProcessManager, _cache, logger: _logger)
         ];
 
-        _audioMixer = new AudioMixerService();
+        _audioMixer = new AudioMixerService(_logger);
         _audioMixer.ApplySettings(_settings);
+
+        if (_settings.StartWithWindows)
+        {
+            StartupManagerService.SetEnabled(true, logger: _logger);
+        }
+
         _logger.Info(
             "Startup",
-            $"Started (mode={(_runtimeEnv.IsDevMode ? "Dev" : "Release")}, ui={_settings.UiLanguage}, tts={_settings.Language}/{_settings.Speaker}@{_settings.SampleRate}Hz, cable={_audioMixer.ActiveCableName}, mic={_audioMixer.ActiveMicName})");
+            $"Started (mode={(_runtimeEnv.IsDevMode ? "Dev" : "Release")}, ui={_settings.UiLanguage}, provider={_settings.Provider}, tts={_settings.Language}/{_settings.Speaker}@{_settings.SampleRate}Hz, cable={_audioMixer.ActiveCableName}, mic={_audioMixer.ActiveMicName})");
 
         _pttController = new PttController(_logger);
         _pttController.Configure(_settings);
@@ -171,7 +184,7 @@ public partial class App : Application
                 _settings.LastOverlayColumn = column;
                 _configStore?.SaveSettings(_settings);
             });
-        _overlayWindow.UpdateMetadata(_settings, _presets, _historyService.GetSnapshot(), _processManager.CurrentStatus);
+        _overlayWindow.UpdateMetadata(_settings, _presets, _historyService.GetSnapshot(), GetActiveWorkerStatus());
 
         _trayManager = new TrayIconManager(
             onOpenOverlay: () => Dispatcher.BeginInvoke(new Action(ToggleOverlay)),
@@ -249,26 +262,123 @@ public partial class App : Application
 
         _processManager.StatusChanged += status => Dispatcher.BeginInvoke(() =>
         {
+            if (_settings.Provider != TtsProviderKind.SileroSidecar) return;
             _overlayWindow?.UpdateMetadata(_settings, _presets, _historyService!.GetSnapshot(), status);
-            _trayManager?.UpdateState(FormatWorkerStatus(status), _settings.MicPassthroughEnabled, _settings.PttEnabled);
+            _trayManager?.UpdateState(FormatActiveEngineStatus(), _settings.MicPassthroughEnabled, _settings.PttEnabled);
         });
 
-        _trayManager.UpdateState(L("App.StartingSilero"), _settings.MicPassthroughEnabled, _settings.PttEnabled);
+        _piperProcessManager.StatusChanged += status => Dispatcher.BeginInvoke(() =>
+        {
+            if (_settings.Provider != TtsProviderKind.PiperOnnx) return;
+            _overlayWindow?.UpdateMetadata(_settings, _presets, _historyService!.GetSnapshot(), status);
+            _trayManager?.UpdateState(FormatActiveEngineStatus(), _settings.MicPassthroughEnabled, _settings.PttEnabled);
+        });
+
+        _trayManager.UpdateState(FormatActiveEngineStatus(), _settings.MicPassthroughEnabled, _settings.PttEnabled);
         ShowTrayToast(
             L("Tray.StartupToastTitle"),
             LF("Tray.StartupToastBody", _settings.OverlayHotkey.DisplayText));
 
-        if (_settings.Provider == TtsProviderKind.SileroSidecar)
+        await SyncActiveProviderWorkersAsync(_settings, showBalloonOnError: true);
+    }
+
+    private SileroWorkerStatus GetActiveWorkerStatus() => _settings.Provider switch
+    {
+        TtsProviderKind.WindowsSapi => new SileroWorkerStatus(SileroWorkerState.Ready, "SAPI", null, L("Worker.Status.SapiReady")),
+        TtsProviderKind.PiperOnnx => _piperProcessManager?.CurrentStatus ?? new SileroWorkerStatus(SileroWorkerState.Stopped, "cpu", null, L("Worker.Status.Stopped")),
+        _ => _processManager?.CurrentStatus ?? new SileroWorkerStatus(SileroWorkerState.Stopped, "unknown", null, L("Worker.Status.Stopped"))
+    };
+
+    private string FormatActiveEngineStatus() =>
+        FormatEngineStatus(_settings.Provider, GetActiveWorkerStatus());
+
+    private async Task SyncActiveProviderWorkersAsync(
+        AppSettings settings,
+        bool forceRestartActive = false,
+        bool showBalloonOnError = false)
+    {
+        if (_processManager is null || _piperProcessManager is null || _modelManager is null) return;
+
+        try
         {
-            try
+            switch (settings.Provider)
             {
-                await _processManager.EnsureStartedAsync();
+                case TtsProviderKind.WindowsSapi:
+                    await _processManager.StopAsync();
+                    await _piperProcessManager.StopAsync();
+                    break;
+
+                case TtsProviderKind.PiperOnnx:
+                    await _processManager.StopAsync();
+                    var piperAsset = _modelManager.GetAssetStatus(
+                        TtsProviderKind.PiperOnnx,
+                        settings.Language,
+                        settings.Speaker,
+                        settings.CustomPythonPath);
+                    if (piperAsset.IsReadyToUse)
+                    {
+                        if (forceRestartActive)
+                        {
+                            await _piperProcessManager.RestartAsync();
+                        }
+                        else
+                        {
+                            await _piperProcessManager.EnsureStartedAsync();
+                        }
+                    }
+                    else
+                    {
+                        await _piperProcessManager.StopAsync();
+                        _logger?.Warn("PiperWorker", $"Piper voice '{piperAsset.SpeakerOrVoice}' is not downloaded yet; worker stays stopped.");
+                    }
+                    break;
+
+                case TtsProviderKind.SileroSidecar:
+                default:
+                    await _piperProcessManager.StopAsync();
+                    var sileroAsset = _modelManager.GetAssetStatus(
+                        TtsProviderKind.SileroSidecar,
+                        settings.Language,
+                        settings.Speaker,
+                        settings.CustomPythonPath,
+                        settings.CustomWorkerScriptPath);
+                    if (sileroAsset.IsReadyToUse)
+                    {
+                        if (forceRestartActive)
+                        {
+                            await _processManager.RestartAsync();
+                        }
+                        else
+                        {
+                            await _processManager.EnsureStartedAsync();
+                        }
+                    }
+                    else
+                    {
+                        await _processManager.StopAsync();
+                        _logger?.Warn("Worker", $"Silero model for '{settings.Language}' is not downloaded yet; worker stays stopped.");
+                    }
+                    break;
             }
-            catch (Exception ex)
+        }
+        catch (Exception ex)
+        {
+            _logger?.Error("Worker", $"Provider '{settings.Provider}' startup failed", ex);
+            if (showBalloonOnError)
             {
-                _logger.Error("Worker", "Initial worker startup failed", ex);
-                _trayManager.ShowBalloon(L("App.WorkerTitle"), ex.Message, Forms.ToolTipIcon.Warning);
+                _trayManager?.ShowBalloon(L("App.WorkerTitle"), ex.Message, Forms.ToolTipIcon.Warning);
             }
+        }
+        finally
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_historyService is not null)
+                {
+                    _overlayWindow?.UpdateMetadata(_settings, _presets, _historyService.GetSnapshot(), GetActiveWorkerStatus());
+                }
+                _trayManager?.UpdateState(FormatActiveEngineStatus(), _settings.MicPassthroughEnabled, _settings.PttEnabled);
+            });
         }
     }
 
@@ -283,7 +393,7 @@ public partial class App : Application
         else
         {
             _statsTracker?.RecordOverlayOpen();
-            _overlayWindow.UpdateMetadata(_settings, _presets, _historyService!.GetSnapshot(), _processManager!.CurrentStatus);
+            _overlayWindow.UpdateMetadata(_settings, _presets, _historyService!.GetSnapshot(), GetActiveWorkerStatus());
             _overlayWindow.ShowOverlay();
         }
     }
@@ -337,6 +447,8 @@ public partial class App : Application
             _presets,
             _audioMixer!,
             _processManager!,
+            _piperProcessManager!,
+            _modelManager!,
             _speechCoordinator!,
             _spellCheckService!,
             _configStore!,
@@ -400,9 +512,15 @@ public partial class App : Application
     {
         var changes = DescribeMeaningfulChanges(_settings, updatedSettings, _presets, updatedPresets);
 
-        var portOrDeviceChanged =
+        var sileroRestartNeeded =
             updatedSettings.WorkerPort != _settings.WorkerPort ||
             !string.Equals(updatedSettings.WorkerDevice, _settings.WorkerDevice, StringComparison.OrdinalIgnoreCase);
+
+        var piperRestartNeeded =
+            updatedSettings.PiperWorkerPort != _settings.PiperWorkerPort;
+
+        var providerChanged = updatedSettings.Provider != _settings.Provider;
+        var autoStartChanged = updatedSettings.StartWithWindows != _settings.StartWithWindows;
 
         var uiLangChanged = !string.Equals(
             LocalizationService.NormalizeCode(updatedSettings.UiLanguage),
@@ -416,6 +534,11 @@ public partial class App : Application
         if (uiLangChanged)
         {
             LocalizationService.Instance.SetLanguage(_settings.UiLanguage);
+        }
+
+        if (autoStartChanged || _settings.StartWithWindows)
+        {
+            StartupManagerService.SetEnabled(_settings.StartWithWindows, logger: _logger);
         }
 
         _configStore?.SaveSettings(_settings);
@@ -454,15 +577,29 @@ public partial class App : Application
             _settings.CustomPythonPath,
             _settings.CustomWorkerScriptPath);
 
-        if (portOrDeviceChanged && _settings.Provider == TtsProviderKind.SileroSidecar && _processManager is not null)
+        _piperProcessManager?.Configure(
+            _settings.PiperWorkerPort,
+            PiperVoiceCatalog.ResolvePiperVoiceId(_settings.Speaker, _settings.Language),
+            _settings.CustomPythonPath);
+
+        var forceRestart = _settings.Provider switch
         {
-            _ = _processManager.RestartAsync();
+            TtsProviderKind.SileroSidecar => sileroRestartNeeded,
+            TtsProviderKind.PiperOnnx => piperRestartNeeded,
+            _ => false
+        };
+
+        if (providerChanged || forceRestart ||
+            (_settings.Provider == TtsProviderKind.SileroSidecar && _processManager?.CurrentStatus.State != SileroWorkerState.Ready) ||
+            (_settings.Provider == TtsProviderKind.PiperOnnx && _piperProcessManager?.CurrentStatus.State != SileroWorkerState.Ready))
+        {
+            _ = SyncActiveProviderWorkersAsync(_settings, forceRestartActive: forceRestart);
         }
 
-        if (_processManager is not null && _historyService is not null)
+        if (_historyService is not null)
         {
-            _overlayWindow?.UpdateMetadata(_settings, _presets, _historyService.GetSnapshot(), _processManager.CurrentStatus);
-            _trayManager?.UpdateState(FormatWorkerStatus(_processManager.CurrentStatus), _settings.MicPassthroughEnabled, _settings.PttEnabled);
+            _overlayWindow?.UpdateMetadata(_settings, _presets, _historyService.GetSnapshot(), GetActiveWorkerStatus());
+            _trayManager?.UpdateState(FormatActiveEngineStatus(), _settings.MicPassthroughEnabled, _settings.PttEnabled);
         }
     }
 
@@ -516,6 +653,8 @@ public partial class App : Application
             prev.VirtualCableDeviceId != next.VirtualCableDeviceId ||
             prev.MonitorDeviceId != next.MonitorDeviceId)
             diffs.Add("audioDevicesChanged");
+        if (prev.StartWithWindows != next.StartWithWindows)
+            diffs.Add($"startWithWindows={prev.StartWithWindows}->{next.StartWithWindows}");
 
         var presetsModified = prevPresets.Count != nextPresets.Count ||
                               !prevPresets.Zip(nextPresets).All(pair =>
@@ -540,6 +679,7 @@ public partial class App : Application
         _statsTracker?.ResetAll();
         _historyService?.Clear();
         _userVocab?.Clear();
+        StartupManagerService.SetEnabled(false, logger: _logger);
 
         if (_configStore is not null)
         {
@@ -621,6 +761,7 @@ public partial class App : Application
         _pttController?.Dispose();
         _audioMixer?.Dispose();
         _trayManager?.Dispose();
+        _piperProcessManager?.Dispose();
         _processManager?.Dispose();
 
         try

@@ -198,26 +198,34 @@ public partial class OverlayWindow : Window
 
     public void RefreshLocalizedLabels()
     {
-        var providerTag = _lastSettings.Provider == TtsProviderKind.SileroSidecar
-            ? $"Silero ({_lastSettings.Language}) • {_lastSettings.Speaker}"
-            : _lastSettings.Provider.ToString();
-
-        var deviceTag = _lastWorkerStatus.State switch
+        var providerTag = _lastSettings.Provider switch
         {
-            SileroWorkerState.Ready => _lastWorkerStatus.Device.ToUpperInvariant(),
-            SileroWorkerState.Starting => L("Overlay.StateStarting"),
-            SileroWorkerState.Restarting => L("Overlay.StateRestarting"),
-            SileroWorkerState.Faulted => L("Overlay.StateError"),
-            _ => L("Overlay.StateStopped")
+            TtsProviderKind.SileroSidecar => $"Silero ({_lastSettings.Language}) • {_lastSettings.Speaker}",
+            TtsProviderKind.PiperOnnx => $"Piper ({_lastSettings.Language}) • {FormatShortPiperSpeaker(_lastSettings.Speaker, _lastSettings.Language)}",
+            TtsProviderKind.WindowsSapi => $"SAPI • {FormatShortSapiSpeaker(_lastSettings.Speaker)}",
+            _ => _lastSettings.Provider.ToString()
         };
+
+        var deviceTag = _lastSettings.Provider == TtsProviderKind.WindowsSapi
+            ? "Windows"
+            : _lastWorkerStatus.State switch
+            {
+                SileroWorkerState.Ready => _lastWorkerStatus.Device.ToUpperInvariant(),
+                SileroWorkerState.Starting => L("Overlay.StateStarting"),
+                SileroWorkerState.Restarting => L("Overlay.StateRestarting"),
+                SileroWorkerState.Faulted => L("Overlay.StateError"),
+                _ => L("Overlay.StateStopped")
+            };
 
         StatusLabel.Text = $"{providerTag} • {deviceTag}";
-        StatusDot.Fill = _lastWorkerStatus.State switch
-        {
-            SileroWorkerState.Ready => CreateBrush(74, 222, 128),
-            SileroWorkerState.Faulted => CreateBrush(248, 113, 113),
-            _ => CreateBrush(250, 204, 21)
-        };
+        StatusDot.Fill = _lastSettings.Provider == TtsProviderKind.WindowsSapi
+            ? CreateBrush(74, 222, 128)
+            : _lastWorkerStatus.State switch
+            {
+                SileroWorkerState.Ready => CreateBrush(74, 222, 128),
+                SileroWorkerState.Faulted => CreateBrush(248, 113, 113),
+                _ => CreateBrush(250, 204, 21)
+            };
 
         if (_lastSettings.PttEnabled)
         {
@@ -234,6 +242,22 @@ public partial class OverlayWindow : Window
 
         PresetsList.Items.Refresh();
         RenderHistoryRows();
+    }
+
+    private static string FormatShortPiperSpeaker(string? speaker, string lang)
+    {
+        var voiceId = PiperVoiceCatalog.ResolvePiperVoiceId(speaker, lang);
+        var parts = voiceId.Split('-', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 ? parts[1] : voiceId;
+    }
+
+    private static string FormatShortSapiSpeaker(string? speaker)
+    {
+        if (string.IsNullOrWhiteSpace(speaker)) return "default";
+        return speaker
+            .Replace("Microsoft ", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace(" Desktop", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Trim();
     }
 
     public void ShowOverlay()
