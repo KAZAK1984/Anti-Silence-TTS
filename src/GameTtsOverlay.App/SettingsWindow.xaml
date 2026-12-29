@@ -3,14 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{DynamicResource Loc.Settings.WindowTitle}"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="780"
-        Height="630"
-        MinWidth="720"
-        MinHeight="540"
+        Width="960"
+        Height="660"
+        MinWidth="900"
+        MinHeight="560"
         WindowStartupLocation="CenterScreen"
         Background="#121620"
         Foreground="#DCE5F2"
         PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewMouseDown="Window_PreviewMouseDown"
         SizeChanged="Window_SizeChanged"
         Closing="Window_Closing">
 
@@ -82,8 +83,8 @@
                                 BorderBrush="#2C3548"
                                 BorderThickness="1,1,1,0"
                                 CornerRadius="6,6,0,0"
-                                Padding="14,7"
-                                Margin="0,0,4,0">
+                                Padding="11,7"
+                                Margin="0,0,3,0">
                             <ContentPresenter ContentSource="Header"
                                               HorizontalAlignment="Center"
                                               VerticalAlignment="Center"
@@ -394,7 +395,7 @@
                                         Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock x:Name="VbCableStatusText" Text="..." TextWrapping="Wrap" />
-                                        <TextBlock Margin="0,4,0,0">
+                                        <TextBlock x:Name="VbCableDownloadLinkBlock" Margin="0,4,0,0">
                                             <Hyperlink Foreground="#60A5FA" NavigateUri="https://vb-audio.com/Cable/" RequestNavigate="Hyperlink_RequestNavigate">
                                                 <Run Text="{DynamicResource Loc.Settings.VbDownloadLink}" />
                                             </Hyperlink>
@@ -498,7 +499,24 @@
 
                                 <CheckBox x:Name="GlobalPresetHotkeysCheck"
                                           Content="{DynamicResource Loc.Settings.GlobalPresetHotkeysCheck}"
-                                          Margin="0,2,0,14" />
+                                          Margin="0,2,0,8" />
+
+                                <CheckBox x:Name="OverlayNoActivateCheck"
+                                          Content="{DynamicResource Loc.Settings.OverlayNoActivateCheck}"
+                                          Margin="0,0,0,8" />
+
+                                <CheckBox x:Name="AutocompleteEnabledCheck"
+                                          Content="{DynamicResource Loc.Settings.AutocompleteEnabledCheck}"
+                                          Margin="0,0,0,8" />
+
+                                <Grid x:Name="AutocompleteKeyRow" Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="220" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{DynamicResource Loc.Settings.AutocompleteKeyLabel}" VerticalAlignment="Center" />
+                                    <Button x:Name="AutocompleteKeyButton" Grid.Column="1" Click="CaptureAutocompleteKey_Click" />
+                                </Grid>
 
                                 <Separator Background="#2C3548" Margin="0,0,0,14" />
 
@@ -603,6 +621,221 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
+                    </TabItem>
+
+                    <!-- Tab 5: Battle Stats, System Info & Soft/Full Reset -->
+                    <TabItem Header="{DynamicResource Loc.Settings.Tab.System}">
+                        <ScrollViewer x:Name="Tab4Scroll" VerticalScrollBarVisibility="Auto" Padding="14">
+                            <StackPanel>
+                                <!-- Usage Statistics Card -->
+                                <Border x:Name="StatsCardBorder"
+                                        Background="#1A2233"
+                                        BorderBrush="#2E3B56"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12"
+                                        Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.Stats.Title}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="14"
+                                                   Foreground="#F8FAFC"
+                                                   Margin="0,0,0,8" />
+
+                                        <Grid Margin="0,2,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="270" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Stats.TotalPhrases}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="StatTotalPhrasesText" Grid.Column="1" Foreground="#F1F5F9" FontWeight="SemiBold" />
+                                        </Grid>
+
+                                        <Grid Margin="0,2,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="270" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Stats.TotalChars}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="StatTotalCharsText" Grid.Column="1" Foreground="#F1F5F9" FontWeight="SemiBold" />
+                                        </Grid>
+
+                                        <Grid Margin="0,2,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="270" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Stats.PresetsVsCustom}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="StatPresetsVsCustomText" Grid.Column="1" Foreground="#F1F5F9" FontWeight="SemiBold" />
+                                        </Grid>
+
+                                        <Grid Margin="0,2,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="270" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Stats.CacheHits}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="StatCacheHitsText" Grid.Column="1" Foreground="#4ADE80" FontWeight="SemiBold" />
+                                        </Grid>
+
+                                        <Grid Margin="0,2,0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="270" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Stats.OverlayOpens}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="StatOverlayOpensText" Grid.Column="1" Foreground="#F1F5F9" FontWeight="SemiBold" />
+                                        </Grid>
+
+                                        <Grid Margin="0,2,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="270" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Stats.PanicStops}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="StatPanicStopsText" Grid.Column="1" Foreground="#FCA5A5" FontWeight="SemiBold" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- System Info & Paths Card -->
+                                <Border x:Name="SystemInfoBorder"
+                                        Background="#1A2233"
+                                        BorderBrush="#2E3B56"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12"
+                                        Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.Sys.Title}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="14"
+                                                   Foreground="#F8FAFC"
+                                                   Margin="0,0,0,8" />
+
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="155" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Sys.ModeLabel}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SysModeText" Grid.Column="1" Foreground="#93C5FD" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="155" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Sys.CacheLabel}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SysCacheText" Grid.Column="1" Foreground="#E2E8F0" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="155" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Sys.ConfigDirLabel}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SysConfigDirText" Grid.Column="1" Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="155" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Sys.WorkerDirLabel}" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SysWorkerDirText" Grid.Column="1" Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="155" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{DynamicResource Loc.Settings.Sys.LogsLabel}" Foreground="#94A3B8" />
+                                            <TextBlock Grid.Column="1" FontSize="12" TextWrapping="Wrap">
+                                                <Hyperlink x:Name="SysLogFileLink" Foreground="#60A5FA" Click="OpenLogFile_Click">
+                                                    <Run x:Name="SysLogFileText" Text="..." />
+                                                </Hyperlink>
+                                            </TextBlock>
+                                        </Grid>
+
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="{DynamicResource Loc.Settings.Sys.OpenConfigFolder}"
+                                                    Click="OpenConfigFolder_Click"
+                                                    Margin="0,0,8,0" />
+                                            <Button Content="{DynamicResource Loc.Settings.Sys.OpenLogsFolder}"
+                                                    Click="OpenLogsFolder_Click"
+                                                    Margin="0,0,8,0" />
+                                            <Button x:Name="RunSetupConsoleButton"
+                                                    Content="{DynamicResource Loc.Settings.Sys.RunSetupConsole}"
+                                                    Click="RunSetupConsole_Click" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Soft Reset & Full Factory Reset Card -->
+                                <Border x:Name="ResetSectionBorder"
+                                        Background="#1E1B26"
+                                        BorderBrush="#4C3244"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="{DynamicResource Loc.Settings.Reset.Title}"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="14"
+                                                   Foreground="#F8FAFC"
+                                                   Margin="0,0,0,10" />
+
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="195" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0"
+                                                    Content="{DynamicResource Loc.Settings.Reset.SoftButton}"
+                                                    Click="SoftReset_Click"
+                                                    VerticalAlignment="Top"
+                                                    Background="#263850"
+                                                    BorderBrush="#38BDF8"
+                                                    FontWeight="SemiBold" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{DynamicResource Loc.Settings.Reset.SoftDesc}"
+                                                       Foreground="#CBD5E1"
+                                                       FontSize="12.5"
+                                                       TextWrapping="Wrap" />
+                                        </Grid>
+
+                                        <Separator Background="#382B3C" Margin="0,0,0,10" />
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="195" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0"
+                                                    Content="{DynamicResource Loc.Settings.Reset.FullButton}"
+                                                    Click="FullReset_Click"
+                                                    VerticalAlignment="Top"
+                                                    Background="#7F1D1D"
+                                                    BorderBrush="#EF4444"
+                                                    Foreground="#FEE2E2"
+                                                    FontWeight="SemiBold" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{DynamicResource Loc.Settings.Reset.FullDesc}"
+                                                       Foreground="#FECACA"
+                                                       FontSize="12.5"
+                                                       TextWrapping="Wrap" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
                     </TabItem>
                 </TabControl>
 

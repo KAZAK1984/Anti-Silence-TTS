@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
+using GameTtsOverlay.Core.Logging;
 
 namespace GameTtsOverlay.Infrastructure.Tts;
 
@@ -26,6 +27,7 @@ public sealed record SileroWorkerStatus(
 public sealed class SileroProcessManager : IDisposable
 {
     private readonly HttpClient _httpClient;
+    private readonly IAppLogger _logger;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private WindowsJobObject? _jobObject;
@@ -41,9 +43,10 @@ public sealed class SileroProcessManager : IDisposable
     private bool _stopping;
     private bool _disposed;
 
-    public SileroProcessManager(HttpClient? httpClient = null)
+    public SileroProcessManager(HttpClient? httpClient = null, IAppLogger? logger = null)
     {
         _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _logger = logger ?? NullAppLogger.Instance;
     }
 
     public event Action<SileroWorkerStatus>? StatusChanged;
@@ -54,6 +57,18 @@ public sealed class SileroProcessManager : IDisposable
     public int? LastWorkerPid { get; private set; }
 
     public Uri BaseUri => new($"http://127.0.0.1:{_port}/");
+
+    public string? TryGetWorkerDirectory()
+    {
+        try
+        {
+            return FindWorkerRoot();
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public void Configure(
         int port,
@@ -96,6 +111,7 @@ public sealed class SileroProcessManager : IDisposable
         await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            _logger.Info("Worker", "Manual worker restart requested.");
             await StopProcessOnlyAsync().ConfigureAwait(false);
             await StartInternalAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -145,6 +161,7 @@ public sealed class SileroProcessManager : IDisposable
         await StopProcessOnlyAsync().ConfigureAwait(false);
 
         var (pythonExe, scriptPath, modelsDir) = ResolveWorkerPaths();
+        _logger.Info("Worker", $"Starting Silero sidecar (port={_port}, defaultLang={_defaultLanguage}, device={_requestedDevice}, python={pythonExe})");
         UpdateStatus(new SileroWorkerStatus(SileroWorkerState.Starting, _requestedDevice, null, "Запуск Silero воркера..."));
 
         _jobObject ??= new WindowsJobObject();
@@ -196,12 +213,15 @@ public sealed class SileroProcessManager : IDisposable
         _process = process;
         LastWorkerPid = process.Id;
 
+        var sw = Stopwatch.StartNew();
         var health = await WaitForReadyAsync(process, stderrLines, cancellationToken).ConfigureAwait(false);
+        sw.Stop();
         var deviceLabel = health.Device?.ToUpperInvariant() ?? "CPU";
         var msg = health.GpuName is not null
             ? $"Готов ({deviceLabel}: {health.GpuName})"
             : $"Готов ({deviceLabel})";
 
+        _logger.Info("Worker", $"Silero worker ready (pid={process.Id}, device={deviceLabel}, gpu={health.GpuName ?? "none"}, warmup={sw.ElapsedMilliseconds}ms)");
         UpdateStatus(new SileroWorkerStatus(SileroWorkerState.Ready, health.Device ?? "cpu", health.GpuName, msg));
 
         StartWatchdog();
@@ -227,6 +247,7 @@ public sealed class SileroProcessManager : IDisposable
                 }
 
                 var msg = $"Silero воркер завершился с кодом {process.ExitCode}. {tail}".Trim();
+                _logger.Error("Worker", msg);
                 UpdateStatus(new SileroWorkerStatus(SileroWorkerState.Faulted, "unknown", null, msg));
                 throw new InvalidOperationException(msg);
             }
@@ -299,6 +320,7 @@ public sealed class SileroProcessManager : IDisposable
 
                 if (_stopping || _disposed) break;
 
+                _logger.Warn("Worker", "Silero worker unhealthy or exited unexpectedly; attempting watchdog restart.");
                 UpdateStatus(new SileroWorkerStatus(
                     SileroWorkerState.Restarting,
                     CurrentStatus.Device,

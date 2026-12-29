@@ -5,7 +5,9 @@ param(
     [switch]$IncludeEnglish,
     [switch]$IncludeRussian,
     [switch]$SkipBuild,
-    [switch]$ResetPresets
+    [switch]$ResetPresets,
+    [switch]$FromAppFirstRun,
+    [string]$TargetOutputDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,6 +67,10 @@ function Fail-WithGuide {
     Write-Host "  $(T 'Что нужно сделать:' 'What to do:')" -ForegroundColor Yellow
     foreach ($step in $Steps) {
         Write-Host "    $step" -ForegroundColor Yellow
+    }
+    if ($FromAppFirstRun -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+        Write-Host ""
+        [void](Read-Host (T "Нажмите Enter для закрытия окна" "Press Enter to close"))
     }
     exit 1
 }
@@ -238,15 +244,23 @@ $prebuiltCandidates = @(
 )
 $prebuiltExe = $prebuiltCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 $isSourceRepo = Test-Path $solutionPath
-$needsBuild = $isSourceRepo -and (-not $SkipBuild) -and (-not $prebuiltExe)
+$checkDotNetSdk = $isSourceRepo -and (-not $prebuiltExe)
+$needsBuild = $isSourceRepo -and (-not $SkipBuild) -and (-not $FromAppFirstRun) -and (-not $prebuiltExe)
+$modeLabel = if ($isSourceRepo) {
+    T "Dev-версия (найден Anti-Silence.slnx)" "Dev mode (Anti-Silence.slnx detected)"
+}
+else {
+    T "Автономный релиз (без .NET SDK)" "Standalone Release (no .NET SDK required)"
+}
 
 Write-Host "=====================================================" -ForegroundColor Magenta
 Write-Host " Anti-Silence: $(T 'Настройка Offline Gaming TTS Overlay' 'Offline Gaming TTS Overlay Setup')" -ForegroundColor Magenta
+Write-Host " $(T 'Режим' 'Mode'): $modeLabel" -ForegroundColor Magenta
 Write-Host " $(T 'Выбранный язык' 'Selected language'): $($Language.ToUpperInvariant())" -ForegroundColor Magenta
 Write-Host "=====================================================" -ForegroundColor Magenta
 
-# 1. Check Python 3.10 - 3.12 & .NET 10+ SDK (only needed when building from source)
-Write-Step (T "Проверка окружения (Python 3.10-3.12$(if ($needsBuild) { ', .NET SDK >= 10' }))" "Checking environment (Python 3.10-3.12$(if ($needsBuild) { ', .NET SDK >= 10' }))")
+# 1. Check Python 3.10 - 3.12 & .NET 10+ SDK (Dev mode checks .NET SDK; Standalone Release skips .NET completely)
+Write-Step (T "Проверка окружения (Python 3.10-3.12$(if ($checkDotNetSdk) { ', .NET SDK >= 10' }))" "Checking environment (Python 3.10-3.12$(if ($checkDotNetSdk) { ', .NET SDK >= 10' }))")
 
 $pythonInfo = Find-SupportedPython
 if (-not $pythonInfo) {
@@ -262,7 +276,7 @@ if (-not $pythonInfo) {
 }
 Write-Ok "$(T 'Найден Python' 'Found Python') $($pythonInfo.Version): $($pythonInfo.Executable)"
 
-if ($needsBuild) {
+if ($checkDotNetSdk) {
     $dotnetCmd = Get-Command "dotnet" -ErrorAction SilentlyContinue
     $sdks = @()
     $hasSupportedSdk = $false
@@ -281,7 +295,7 @@ if ($needsBuild) {
     if (-not $hasSupportedSdk) {
         Fail-WithGuide `
             -Title (T "Не найден .NET SDK версии 10.0 или выше." ".NET SDK 10.0 or higher was not found.") `
-            -Why (T ".NET 10+ SDK нужен для сборки основного десктопного приложения и оверлея на C# / WPF (GameTtsOverlay.exe)." ".NET 10+ SDK is required to build the main C# / WPF desktop app and game overlay (GameTtsOverlay.exe).") `
+            -Why (T ".NET 10+ SDK нужен для Dev-версии рядом с Anti-Silence.slnx (сборка приложения на C# / WPF)." ".NET 10+ SDK is required in Dev mode next to Anti-Silence.slnx (building the C# / WPF app).") `
             -Url "https://dotnet.microsoft.com/download/dotnet/10.0" `
             -Steps @(
                 (T "1. Скачайте и установите .NET 10.0 SDK (x64) по ссылке выше." "1. Download and install .NET 10.0 SDK (x64) from the link above."),
@@ -289,8 +303,8 @@ if ($needsBuild) {
             )
     }
 }
-elseif ($prebuiltExe) {
-    Write-Ok "$(T 'Обнаружена готовая сборка (.NET SDK не требуется)' 'Prebuilt release detected (.NET SDK not required)'): $prebuiltExe"
+else {
+    Write-Ok (T "Автономная сборка: наличие .NET SDK не требуется." "Standalone Release mode: .NET SDK is not required.")
 }
 
 # 2. Isolated virtual environment worker/.venv
@@ -306,11 +320,11 @@ else {
     Write-Ok "$(T 'Виртуальное окружение уже существует' 'Virtual environment already exists'): $venvDir"
 }
 
-# 3. PyTorch (CUDA cu128), numpy, scipy
-Write-Step (T "Проверка и установка PyTorch (CUDA cu128), numpy и scipy" "Checking and installing PyTorch (CUDA cu128), numpy, and scipy")
+# 3. PyTorch (CUDA cu128), numpy, scipy, pymorphy3
+Write-Step (T "Проверка и установка PyTorch (CUDA cu128), numpy, scipy и pymorphy3" "Checking and installing PyTorch (CUDA cu128), numpy, scipy, and pymorphy3")
 $cudaReady = $false
 try {
-    $probe = & $venvPython -c "import torch, numpy, scipy; print(torch.__version__); print(torch.cuda.is_available())" 2>$null
+    $probe = & $venvPython -c "import torch, numpy, scipy, pymorphy3; print(torch.__version__); print(torch.cuda.is_available())" 2>$null
     if ($LASTEXITCODE -eq 0 -and ($probe -join "`n") -match 'True') {
         $cudaReady = $true
     }
@@ -319,15 +333,15 @@ catch {
 }
 
 if (-not $cudaReady) {
-    Write-Host (T "Установка torch (cu128), numpy и scipy..." "Installing torch (cu128), numpy, and scipy...")
+    Write-Host (T "Установка torch (cu128), numpy, scipy и pymorphy3..." "Installing torch (cu128), numpy, scipy, and pymorphy3...")
     & $venvPython -m pip install --upgrade pip
     & $venvPython -m pip install --upgrade torch --index-url https://download.pytorch.org/whl/cu128
     if ($LASTEXITCODE -ne 0) {
         throw (T "Ошибка установки PyTorch (cu128)." "Failed to install PyTorch (cu128).")
     }
-    & $venvPython -m pip install --upgrade numpy scipy
+    & $venvPython -m pip install --upgrade numpy scipy pymorphy3
     if ($LASTEXITCODE -ne 0) {
-        throw (T "Ошибка установки numpy и scipy." "Failed to install numpy and scipy.")
+        throw (T "Ошибка установки numpy, scipy и pymorphy3." "Failed to install numpy, scipy, and pymorphy3.")
     }
 }
 
@@ -430,14 +444,26 @@ if ($needsBuild) {
     Write-Ok (T "Сборка Release успешно завершена." "Release build completed successfully.")
 }
 
-# 7. Persist initial language, TTS voice defaults, and localized presets
-$outputDir = if ($prebuiltExe) { Split-Path -Parent $prebuiltExe } else { Join-Path $repoRoot "src\GameTtsOverlay.App\bin\Release\net10.0-windows" }
+# 7. Persist initial language, TTS voice defaults, firstRunCompleted, and localized presets
+$outputDir = if (-not [string]::IsNullOrWhiteSpace($TargetOutputDir) -and (Test-Path $TargetOutputDir)) {
+    $TargetOutputDir
+}
+elseif ($prebuiltExe) {
+    Split-Path -Parent $prebuiltExe
+}
+else {
+    Join-Path $repoRoot "src\GameTtsOverlay.App\bin\Release\net10.0-windows"
+}
 $exePath = Join-Path $outputDir "GameTtsOverlay.exe"
-$outSettingsPath = Join-Path $outputDir "appsettings.json"
-$srcSettingsPath = Join-Path $repoRoot "src\GameTtsOverlay.App\appsettings.json"
-$outPresetsPath = Join-Path $outputDir "presets.json"
+$configsDir = Join-Path $outputDir "configs"
+$outSettingsPath = Join-Path $configsDir "appsettings.json"
+$srcSettingsPath = Join-Path $repoRoot "src\GameTtsOverlay.App\configs\appsettings.json"
+$outPresetsPath = Join-Path $configsDir "presets.json"
 
 if (Test-Path $outputDir) {
+    if (-not (Test-Path $configsDir)) {
+        New-Item -ItemType Directory -Path $configsDir -Force | Out-Null
+    }
     Write-Step (T "Применение постоянной языковой конфигурации ($($Language.ToUpperInvariant()))" "Applying permanent initial language configuration ($($Language.ToUpperInvariant()))")
 
     $settingsSource = if (Test-Path $outSettingsPath) { $outSettingsPath } elseif (Test-Path $srcSettingsPath) { $srcSettingsPath } else { $null }
@@ -446,13 +472,15 @@ if (Test-Path $outputDir) {
     }
     else {
         $settingsObj = [pscustomobject]@{
-            uiLanguage = $Language
-            language   = $Language
-            speaker    = if ($isEn) { "en_0" } else { "aidar" }
+            firstRunCompleted = $true
+            uiLanguage        = $Language
+            language          = $Language
+            speaker           = if ($isEn) { "en_0" } else { "aidar" }
         }
     }
-    $settingsObj.uiLanguage = $Language
-    $settingsObj.language = $Language
+    $settingsObj | Add-Member -NotePropertyName "firstRunCompleted" -NotePropertyValue $true -Force
+    $settingsObj | Add-Member -NotePropertyName "uiLanguage" -NotePropertyValue $Language -Force
+    $settingsObj | Add-Member -NotePropertyName "language" -NotePropertyValue $Language -Force
 
     $ruSpeakerNames = @("aidar", "eugene", "baya", "kseniya", "xenia", "aidar_bass", "eugene_fast", "robot", "xenia_fast", "baya_soft")
     if ($isEn) {
@@ -496,3 +524,7 @@ if (Test-Path $exePath) {
 }
 
 Write-Host "`n$(T 'Настройка завершена! Запускайте приложение через ярлык Anti-Silence.lnk или напрямую:' 'Setup complete! Launch the app via Anti-Silence.lnk or directly:') $exePath" -ForegroundColor Green
+if ($FromAppFirstRun -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    Write-Host ""
+    [void](Read-Host (T "Нажмите Enter, чтобы перейти к приложению" "Press Enter to continue to the application"))
+}

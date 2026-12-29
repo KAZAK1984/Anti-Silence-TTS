@@ -5,8 +5,8 @@ using GameTtsOverlay.Core.Models;
 namespace GameTtsOverlay.Infrastructure.Input;
 
 /// <summary>
-/// Registers global system hotkeys using WinAPI RegisterHotKey over a lightweight message-only HWND.
-/// Supports overlay toggle, emergency stop, and direct in-game preset phrase hotkeys.
+/// Registers global system hotkeys using WinAPI RegisterHotKey (keyboard) and an on-demand
+/// WH_MOUSE_LL hook (only when Mouse3 / Mouse4 / Mouse5 side buttons are bound) over a message-only HWND.
 /// Must be created and disposed on a thread running a Win32 message loop (the WPF UI thread).
 /// </summary>
 public sealed class GlobalHotkeyService : IDisposable
@@ -16,10 +16,13 @@ public sealed class GlobalHotkeyService : IDisposable
     private const int PresetHotkeyBaseId = 1000;
 
     private readonly Win32Interop.WndProcDelegate _wndProcDelegate;
+    private readonly Win32Interop.LowLevelMouseProc _mouseProcDelegate;
     private readonly string _className;
     private readonly Dictionary<int, PresetItem> _presetHotkeys = new();
+    private readonly List<(int Id, HotkeyBinding Binding)> _mouseBindings = new();
 
     private nint _hwnd;
+    private nint _mouseHookHandle;
     private bool _overlayRegistered;
     private bool _stopRegistered;
     private bool _suspended;
@@ -29,10 +32,12 @@ public sealed class GlobalHotkeyService : IDisposable
     private HotkeyBinding _lastStopHotkey = new();
     private List<PresetItem> _lastPresets = new();
     private bool _lastEnablePresetHotkeys = true;
+    private int? _lastReservedPttVirtualKey;
 
     public GlobalHotkeyService()
     {
         _wndProcDelegate = WndProc;
+        _mouseProcDelegate = MouseHookProc;
         _className = $"GameTtsHotkeyWindow_{Guid.NewGuid():N}";
         CreateMessageWindow();
     }
@@ -42,8 +47,8 @@ public sealed class GlobalHotkeyService : IDisposable
     public event Action<PresetItem>? PresetHotkeyPressed;
 
     /// <summary>
-    /// Temporarily unregisters global hotkeys while the user records a new key combination in Settings
-    /// so WM_HOTKEY does not intercept keys before PreviewKeyDown receives them.
+    /// Temporarily unregisters global hotkeys while the user records a new key or mouse combination in Settings
+    /// so WM_HOTKEY / WH_MOUSE_LL does not fire actions while capturing.
     /// </summary>
     public void SetSuspended(bool suspended)
     {
@@ -56,7 +61,7 @@ public sealed class GlobalHotkeyService : IDisposable
         }
         else
         {
-            ApplyHotkeys(_lastOverlayHotkey, _lastStopHotkey, _lastPresets, _lastEnablePresetHotkeys);
+            ApplyHotkeys(_lastOverlayHotkey, _lastStopHotkey, _lastPresets, _lastEnablePresetHotkeys, _lastReservedPttVirtualKey);
         }
     }
 
@@ -64,7 +69,8 @@ public sealed class GlobalHotkeyService : IDisposable
         HotkeyBinding overlayHotkey,
         HotkeyBinding stopHotkey,
         IEnumerable<PresetItem>? presets = null,
-        bool enablePresetHotkeys = true)
+        bool enablePresetHotkeys = true,
+        int? reservedPttVirtualKey = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -72,6 +78,7 @@ public sealed class GlobalHotkeyService : IDisposable
         _lastStopHotkey = stopHotkey.Clone();
         _lastPresets = presets?.Select(p => p.Clone()).ToList() ?? new List<PresetItem>();
         _lastEnablePresetHotkeys = enablePresetHotkeys;
+        _lastReservedPttVirtualKey = reservedPttVirtualKey;
 
         if (_suspended)
         {
@@ -85,42 +92,55 @@ public sealed class GlobalHotkeyService : IDisposable
         var overlayOk = true;
         if (overlayHotkey.IsValid)
         {
-            usedBindings.Add((overlayHotkey.Win32Modifiers, overlayHotkey.VirtualKey));
-            overlayOk = Win32Interop.RegisterHotKey(
-                _hwnd,
-                OverlayHotkeyId,
-                overlayHotkey.Win32Modifiers | Win32Interop.MOD_NOREPEAT,
-                (uint)overlayHotkey.VirtualKey);
-            _overlayRegistered = overlayOk;
-            if (!overlayOk)
+            if (ConflictsWithPtt(overlayHotkey, reservedPttVirtualKey))
             {
-                errors.Add($"Не удалось зарегистрировать хоткей оверлея ({overlayHotkey.DisplayText}).");
+                overlayOk = false;
+                errors.Add($"Хоткей оверлея ({overlayHotkey.DisplayText}) совпадает с клавишей PTT и отключён во избежание зацикливания.");
+            }
+            else
+            {
+                usedBindings.Add((overlayHotkey.Win32Modifiers, overlayHotkey.VirtualKey));
+                overlayOk = TryRegisterSingleBinding(OverlayHotkeyId, overlayHotkey, ref _overlayRegistered);
+                if (!overlayOk)
+                {
+                    errors.Add($"Не удалось зарегистрировать хоткей оверлея ({overlayHotkey.DisplayText}).");
+                }
             }
         }
 
         var stopOk = true;
         if (stopHotkey.IsValid && usedBindings.Add((stopHotkey.Win32Modifiers, stopHotkey.VirtualKey)))
         {
-            stopOk = Win32Interop.RegisterHotKey(
-                _hwnd,
-                StopHotkeyId,
-                stopHotkey.Win32Modifiers | Win32Interop.MOD_NOREPEAT,
-                (uint)stopHotkey.VirtualKey);
-            _stopRegistered = stopOk;
-            if (!stopOk)
+            if (ConflictsWithPtt(stopHotkey, reservedPttVirtualKey))
             {
-                errors.Add($"Не удалось зарегистрировать хоткей остановки ({stopHotkey.DisplayText}).");
+                stopOk = false;
+                errors.Add($"Хоткей остановки ({stopHotkey.DisplayText}) совпадает с клавишей PTT и отключён.");
+            }
+            else
+            {
+                stopOk = TryRegisterSingleBinding(StopHotkeyId, stopHotkey, ref _stopRegistered);
+                if (!stopOk)
+                {
+                    errors.Add($"Не удалось зарегистрировать хоткей остановки ({stopHotkey.DisplayText}).");
+                }
             }
         }
 
         if (enablePresetHotkeys && _lastPresets.Count > 0)
         {
             var failedPresets = new List<string>();
+            var pttConflictingPresets = new List<string>();
             for (var i = 0; i < _lastPresets.Count; i++)
             {
                 var preset = _lastPresets[i];
                 if (string.IsNullOrWhiteSpace(preset.Text) || preset.Hotkey is not { IsValid: true } hk)
                 {
+                    continue;
+                }
+
+                if (ConflictsWithPtt(hk, reservedPttVirtualKey))
+                {
+                    pttConflictingPresets.Add(hk.DisplayText);
                     continue;
                 }
 
@@ -130,12 +150,8 @@ public sealed class GlobalHotkeyService : IDisposable
                 }
 
                 var id = PresetHotkeyBaseId + i;
-                var ok = Win32Interop.RegisterHotKey(
-                    _hwnd,
-                    id,
-                    hk.Win32Modifiers | Win32Interop.MOD_NOREPEAT,
-                    (uint)hk.VirtualKey);
-
+                var dummyKeyboardFlag = false;
+                var ok = TryRegisterSingleBinding(id, hk, ref dummyKeyboardFlag);
                 if (ok)
                 {
                     _presetHotkeys[id] = preset;
@@ -146,13 +162,108 @@ public sealed class GlobalHotkeyService : IDisposable
                 }
             }
 
+            if (pttConflictingPresets.Count > 0)
+            {
+                errors.Add($"Хоткеи пресетов совпадают с клавишей PTT ({string.Join(", ", pttConflictingPresets.Distinct())}) и пропущены во избежание зацикливания.");
+            }
+
             if (failedPresets.Count > 0)
             {
                 errors.Add($"Заняты хоткеи пресетов: {string.Join(", ", failedPresets)}.");
             }
         }
 
+        if (_mouseBindings.Count > 0)
+        {
+            EnsureMouseHookInstalled(errors);
+        }
+
         return (overlayOk, stopOk, errors.Count > 0 ? string.Join(" ", errors) : null);
+    }
+
+    private static bool ConflictsWithPtt(HotkeyBinding binding, int? reservedPttVirtualKey) =>
+        reservedPttVirtualKey is > 0 &&
+        binding.IsValid &&
+        binding.Win32Modifiers == 0 &&
+        binding.VirtualKey == reservedPttVirtualKey.Value;
+
+    private bool TryRegisterSingleBinding(int id, HotkeyBinding binding, ref bool keyboardRegisteredFlag)
+    {
+        if (HotkeyBinding.IsMouseVirtualKey(binding.VirtualKey))
+        {
+            _mouseBindings.Add((id, binding.Clone()));
+            keyboardRegisteredFlag = false;
+            return true;
+        }
+
+        var ok = Win32Interop.RegisterHotKey(
+            _hwnd,
+            id,
+            binding.Win32Modifiers | Win32Interop.MOD_NOREPEAT,
+            (uint)binding.VirtualKey);
+        keyboardRegisteredFlag = ok;
+        return ok;
+    }
+
+    private void EnsureMouseHookInstalled(List<string> errors)
+    {
+        if (_mouseHookHandle != nint.Zero) return;
+
+        var hMod = Win32Interop.GetModuleHandleW(null);
+        _mouseHookHandle = Win32Interop.SetWindowsHookExW(
+            Win32Interop.WH_MOUSE_LL,
+            _mouseProcDelegate,
+            hMod,
+            0);
+
+        if (_mouseHookHandle == nint.Zero)
+        {
+            errors.Add("Не удалось активировать перехват боковых кнопок мыши (WH_MOUSE_LL).");
+        }
+    }
+
+    private nint MouseHookProc(int nCode, nint wParam, nint lParam)
+    {
+        if (nCode >= 0 && !_suspended && _mouseBindings.Count > 0)
+        {
+            var msg = (int)wParam;
+            if (msg is Win32Interop.WM_XBUTTONDOWN or Win32Interop.WM_MBUTTONDOWN)
+            {
+                var info = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                if (info.dwExtraInfo != Win32Interop.PttInjectedExtraInfo)
+                {
+                    var vk = msg == Win32Interop.WM_MBUTTONDOWN
+                        ? HotkeyBinding.VkMiddleButton
+                        : ((info.mouseData >> 16) & 0xFFFF) switch
+                        {
+                            Win32Interop.XBUTTON1 => HotkeyBinding.VkXButton1,
+                            Win32Interop.XBUTTON2 => HotkeyBinding.VkXButton2,
+                            _ => 0
+                        };
+
+                    if (vk > 0)
+                    {
+                        var alt = (Win32Interop.GetAsyncKeyState(Win32Interop.VK_MENU) & 0x8000) != 0;
+                        var ctrl = (Win32Interop.GetAsyncKeyState(Win32Interop.VK_CONTROL) & 0x8000) != 0;
+                        var shift = (Win32Interop.GetAsyncKeyState(Win32Interop.VK_SHIFT) & 0x8000) != 0;
+                        var win = ((Win32Interop.GetAsyncKeyState(Win32Interop.VK_LWIN) |
+                                    Win32Interop.GetAsyncKeyState(Win32Interop.VK_RWIN)) & 0x8000) != 0;
+
+                        for (var i = 0; i < _mouseBindings.Count; i++)
+                        {
+                            var entry = _mouseBindings[i];
+                            if (entry.Binding.Matches(vk, alt, ctrl, shift, win))
+                            {
+                                _ = Win32Interop.PostMessageW(_hwnd, Win32Interop.WM_APP_MOUSE_HOTKEY, entry.Id, nint.Zero);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return Win32Interop.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
     private void CreateMessageWindow()
@@ -190,7 +301,7 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private nint WndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
-        if (msg == Win32Interop.WM_HOTKEY)
+        if (msg is Win32Interop.WM_HOTKEY or Win32Interop.WM_APP_MOUSE_HOTKEY)
         {
             var id = wParam.ToInt32();
             if (id == OverlayHotkeyId)
@@ -217,6 +328,13 @@ public sealed class GlobalHotkeyService : IDisposable
 
     private void UnregisterAll()
     {
+        if (_mouseHookHandle != nint.Zero)
+        {
+            Win32Interop.UnhookWindowsHookEx(_mouseHookHandle);
+            _mouseHookHandle = nint.Zero;
+        }
+        _mouseBindings.Clear();
+
         if (_hwnd == nint.Zero) return;
 
         if (_overlayRegistered)
@@ -231,9 +349,12 @@ public sealed class GlobalHotkeyService : IDisposable
             _stopRegistered = false;
         }
 
-        foreach (var id in _presetHotkeys.Keys)
+        foreach (var (id, preset) in _presetHotkeys)
         {
-            Win32Interop.UnregisterHotKey(_hwnd, id);
+            if (preset.Hotkey is { } hk && !HotkeyBinding.IsMouseVirtualKey(hk.VirtualKey))
+            {
+                Win32Interop.UnregisterHotKey(_hwnd, id);
+            }
         }
         _presetHotkeys.Clear();
     }

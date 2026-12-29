@@ -29,11 +29,37 @@ public sealed partial class BilingualSpellCheckService : IDisposable
         "аим", "пинг", "эфпээс", "фпс", "дискорд", "прикрой", "перезаряжаюсь"
     };
 
+    private readonly object _whitelistSync = new();
+    private readonly HashSet<string> _dynamicWhitelist = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, bool> _wordCache = new(StringComparer.Ordinal);
     private ISpellChecker? _ruChecker;
     private ISpellChecker? _enChecker;
     private bool _initialized;
     private bool _disposed;
+
+    public void UpdateLearnedWhitelist(IEnumerable<string> words)
+    {
+        lock (_whitelistSync)
+        {
+            _dynamicWhitelist.Clear();
+            foreach (var w in words)
+            {
+                if (!string.IsNullOrWhiteSpace(w))
+                {
+                    _dynamicWhitelist.Add(w.Trim());
+                }
+            }
+            _wordCache.Clear();
+        }
+    }
+
+    private bool IsInDynamicWhitelist(string word)
+    {
+        lock (_whitelistSync)
+        {
+            return _dynamicWhitelist.Contains(word);
+        }
+    }
 
     [GeneratedRegex(@"[\p{L}](?:[\p{L}'’-]*[\p{L}])?", RegexOptions.Compiled)]
     private static partial Regex WordTokenRegex();
@@ -78,7 +104,7 @@ public sealed partial class BilingualSpellCheckService : IDisposable
                 continue;
             }
 
-            if (GamingWhitelist.Contains(word))
+            if (GamingWhitelist.Contains(word) || IsInDynamicWhitelist(word))
             {
                 continue;
             }

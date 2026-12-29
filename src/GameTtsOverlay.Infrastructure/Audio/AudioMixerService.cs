@@ -69,6 +69,50 @@ public sealed class AudioMixerService : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Checks whether VB-Audio Virtual Cable (CABLE Output) is currently configured as the Windows
+    /// default Communications/Console recording microphone.
+    /// </summary>
+    public (bool IsCableDefault, string DefaultMicName) GetWindowsDefaultCaptureStatus()
+    {
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            MMDevice? def = null;
+            try
+            {
+                def = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications);
+            }
+            catch
+            {
+                try
+                {
+                    def = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+                }
+                catch
+                {
+                }
+            }
+
+            if (def is null)
+            {
+                return (false, string.Empty);
+            }
+
+            using (def)
+            {
+                var name = def.FriendlyName;
+                var isCable = name.Contains("CABLE", StringComparison.OrdinalIgnoreCase) ||
+                              name.Contains("VB-Audio", StringComparison.OrdinalIgnoreCase);
+                return (isCable, name);
+            }
+        }
+        catch
+        {
+            return (false, string.Empty);
+        }
+    }
+
     public IReadOnlyList<AudioDeviceInfo> GetRenderDevices()
     {
         var result = new List<AudioDeviceInfo>();

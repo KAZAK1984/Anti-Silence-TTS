@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using GameTtsOverlay.Core.Abstractions;
 using GameTtsOverlay.Core.Caching;
+using GameTtsOverlay.Core.Logging;
 using GameTtsOverlay.Core.Models;
 using GameTtsOverlay.Core.Normalization;
 
@@ -15,15 +17,18 @@ public sealed class SileroSidecarTtsProvider : ITtsProvider
     private readonly SileroProcessManager _processManager;
     private readonly TtsLruCache _cache;
     private readonly HttpClient _httpClient;
+    private readonly IAppLogger _logger;
 
     public SileroSidecarTtsProvider(
         SileroProcessManager processManager,
         TtsLruCache cache,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        IAppLogger? logger = null)
     {
         _processManager = processManager ?? throw new ArgumentNullException(nameof(processManager));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _logger = logger ?? NullAppLogger.Instance;
     }
 
     public TtsProviderKind Kind => TtsProviderKind.SileroSidecar;
@@ -40,7 +45,8 @@ public sealed class SileroSidecarTtsProvider : ITtsProvider
             : request.Speaker.Trim();
         var sampleRate = request.SampleRate is 8000 or 24000 or 48000 ? request.SampleRate : 48000;
 
-        var preparedText = PrepareText(request.Text, lang, request.Normalize);
+        var useMorphWorker = request.Normalize && lang == "ru";
+        var preparedText = PrepareText(request.Text, lang, request.Normalize, keepDigitsForMorphology: useMorphWorker);
         if (string.IsNullOrWhiteSpace(preparedText))
         {
             throw new ArgumentException("После нормализации текст для озвучки оказался пустым.", nameof(request));
@@ -49,9 +55,11 @@ public sealed class SileroSidecarTtsProvider : ITtsProvider
         var cacheKey = new TtsCacheKey(preparedText, lang, speaker, sampleRate);
         if (_cache.TryGet(cacheKey, out var cachedWav))
         {
+            _logger.Info("TTS", $"Cache hit (lang={lang}, speaker={speaker}, rate={sampleRate}Hz, chars={preparedText.Length}, size={cachedWav.Length / 1024.0:F1}KB)");
             return cachedWav;
         }
 
+        var sw = Stopwatch.StartNew();
         await _processManager.EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
 
         var body = new
@@ -59,7 +67,8 @@ public sealed class SileroSidecarTtsProvider : ITtsProvider
             text = preparedText,
             language = lang,
             speaker,
-            sample_rate = sampleRate
+            sample_rate = sampleRate,
+            morph_normalize = useMorphWorker
         };
 
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(body);
@@ -89,20 +98,25 @@ public sealed class SileroSidecarTtsProvider : ITtsProvider
                 message = errText;
             }
 
-            throw new InvalidOperationException($"Silero синтез вернул {(int)response.StatusCode}: {message}");
+            var failMsg = $"Silero синтез вернул {(int)response.StatusCode}: {message}";
+            _logger.Error("TTS", $"Model synthesis HTTP error (lang={lang}, speaker={speaker}): {failMsg}");
+            throw new InvalidOperationException(failMsg);
         }
 
         var wavBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         if (wavBytes.Length < 44 || wavBytes[0] != 'R' || wavBytes[1] != 'I' || wavBytes[2] != 'F' || wavBytes[3] != 'F')
         {
+            _logger.Error("TTS", "Model returned invalid WAV stream.");
             throw new InvalidDataException("Silero воркер вернул некорректный WAV-поток.");
         }
 
+        sw.Stop();
         _cache.Set(cacheKey, wavBytes);
+        _logger.Info("TTS", $"Model synthesized WAV (lang={lang}, speaker={speaker}, rate={sampleRate}Hz, chars={preparedText.Length}, elapsed={sw.ElapsedMilliseconds}ms, size={wavBytes.Length / 1024.0:F1}KB)");
         return wavBytes;
     }
 
-    private static string PrepareText(string rawText, string language, bool normalize)
+    private static string PrepareText(string rawText, string language, bool normalize, bool keepDigitsForMorphology)
     {
         if (string.IsNullOrWhiteSpace(rawText))
         {
@@ -115,7 +129,7 @@ public sealed class SileroSidecarTtsProvider : ITtsProvider
         }
 
         return language == "ru"
-            ? RussianTextNormalizer.Normalize(rawText)
+            ? RussianTextNormalizer.Normalize(rawText, convertNumbers: !keepDigitsForMorphology)
             : rawText.Trim();
     }
 }

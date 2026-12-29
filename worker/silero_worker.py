@@ -21,6 +21,8 @@ from xml.sax.saxutils import escape as xml_escape
 
 import torch
 
+from ru_morphology import RussianMorphNormalizer
+
 
 @dataclass(frozen=True)
 class LanguageConfig:
@@ -84,6 +86,7 @@ class SileroEngine:
         self._loaded: Dict[str, Tuple[torch.package.PackageImporter, object]] = {}
         self.ready = False
         self.startup_error: Optional[str] = None
+        self.morph_normalizer = RussianMorphNormalizer()
         self.gpu_name: Optional[str] = (
             torch.cuda.get_device_name(0) if device.type == "cuda" else None
         )
@@ -196,7 +199,14 @@ class SileroEngine:
 
         return wav_io.getvalue()
 
-    def synthesize(self, text: str, lang: str, speaker: Optional[str], sample_rate: Optional[int]) -> bytes:
+    def synthesize(
+        self,
+        text: str,
+        lang: str,
+        speaker: Optional[str],
+        sample_rate: Optional[int],
+        morph_normalize: bool = False,
+    ) -> bytes:
         cfg = LANGUAGE_CONFIGS.get(lang)
         if cfg is None:
             raise KeyError(f"Unsupported language '{lang}'.")
@@ -206,8 +216,12 @@ class SileroEngine:
         if resolved_rate not in (8000, 24000, 48000):
             raise ValueError(f"Unsupported sample_rate '{resolved_rate}'. Expected 8000, 24000, or 48000.")
 
+        prepared_text = text
+        if morph_normalize and lang == "ru":
+            prepared_text = self.morph_normalizer.normalize(prepared_text)
+
         with self._lock:
-            return self._synthesize_locked(text, lang, resolved_speaker, resolved_rate)
+            return self._synthesize_locked(prepared_text, lang, resolved_speaker, resolved_rate)
 
     def health_payload(self) -> Dict[str, object]:
         return {
@@ -217,6 +231,7 @@ class SileroEngine:
             "device": self.device.type,
             "gpu_name": self.gpu_name,
             "cuda_available": torch.cuda.is_available(),
+            "morphology_available": self.morph_normalizer.is_available,
             "loaded_languages": list(self._loaded.keys()),
             "available_languages": self.available_languages(),
         }
@@ -303,9 +318,16 @@ def make_handler(engine: SileroEngine, server_ref: Dict[str, ThreadingHTTPServer
             lang = str(data.get("language") or engine.default_lang).strip().lower()
             speaker = data.get("speaker")
             sample_rate = data.get("sample_rate")
+            morph_normalize = bool(data.get("morph_normalize", False))
 
             try:
-                wav_bytes = engine.synthesize(text=text, lang=lang, speaker=speaker, sample_rate=sample_rate)
+                wav_bytes = engine.synthesize(
+                    text=text,
+                    lang=lang,
+                    speaker=speaker,
+                    sample_rate=sample_rate,
+                    morph_normalize=morph_normalize,
+                )
             except KeyError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return

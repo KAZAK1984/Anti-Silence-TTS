@@ -7,4 +7,8 @@
     <RootNamespace>GameTtsOverlay.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Autocomplete\Dictionaries\ru_en_freq.txt" />
+  </ItemGroup>
+
 </Project>

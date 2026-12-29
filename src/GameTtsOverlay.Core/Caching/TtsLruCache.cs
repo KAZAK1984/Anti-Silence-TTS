@@ -50,8 +50,11 @@ public sealed class TtsLruCache
         }
     }
 
+    public event Action? CacheHit;
+
     public bool TryGet(TtsCacheKey key, out byte[] wavBytes)
     {
+        var hit = false;
         lock (_sync)
         {
             if (_map.TryGetValue(key, out var node))
@@ -59,12 +62,20 @@ public sealed class TtsLruCache
                 _lruList.Remove(node);
                 _lruList.AddFirst(node);
                 wavBytes = node.Value.WavBytes;
-                return true;
+                hit = true;
             }
-
-            wavBytes = Array.Empty<byte>();
-            return false;
+            else
+            {
+                wavBytes = Array.Empty<byte>();
+            }
         }
+
+        if (hit)
+        {
+            CacheHit?.Invoke();
+        }
+
+        return hit;
     }
 
     public void Set(TtsCacheKey key, byte[] wavBytes)

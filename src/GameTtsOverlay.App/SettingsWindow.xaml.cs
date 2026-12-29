@@ -9,7 +9,10 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Navigation;
 using System.Windows.Threading;
+using GameTtsOverlay.Core.Caching;
+using GameTtsOverlay.Core.Configuration;
 using GameTtsOverlay.Core.Localization;
+using GameTtsOverlay.Core.Logging;
 using GameTtsOverlay.Core.Models;
 using GameTtsOverlay.Infrastructure.Audio;
 using GameTtsOverlay.Infrastructure.Input;
@@ -33,6 +36,7 @@ public partial class SettingsWindow : Window
         OverlayHotkey,
         StopHotkey,
         PttKey,
+        AutocompleteKey,
         PresetHotkey
     }
 
@@ -63,8 +67,15 @@ public partial class SettingsWindow : Window
     private readonly AudioMixerService _audioMixer;
     private readonly SileroProcessManager _processManager;
     private readonly SpeechCoordinatorService _speechCoordinator;
+    private readonly JsonConfigStore _configStore;
+    private readonly IAppLogger _logger;
+    private readonly TtsLruCache _cache;
+    private readonly StatsTrackerService _statsTracker;
+    private readonly PhraseHistoryService _historyService;
+    private readonly RuntimeEnvironmentInfo _runtimeEnv;
     private readonly Action<AppSettings, List<PresetItem>> _onSave;
     private readonly Action<string> _onTestSpeech;
+    private readonly Action _onFullFactoryReset;
     private readonly Action<string>? _onUiLanguageChanged;
     private readonly Action<bool>? _onCaptureStateChanged;
     private readonly SpellCheckUnderlineRenderer _presetSpellCheckRenderer;
@@ -85,8 +96,15 @@ public partial class SettingsWindow : Window
         SileroProcessManager processManager,
         SpeechCoordinatorService speechCoordinator,
         BilingualSpellCheckService spellCheckService,
+        JsonConfigStore configStore,
+        IAppLogger logger,
+        TtsLruCache cache,
+        StatsTrackerService statsTracker,
+        PhraseHistoryService historyService,
+        RuntimeEnvironmentInfo runtimeEnv,
         Action<AppSettings, List<PresetItem>> onSave,
         Action<string> onTestSpeech,
+        Action onFullFactoryReset,
         Action<string>? onUiLanguageChanged = null,
         Action<bool>? onCaptureStateChanged = null)
     {
@@ -94,8 +112,15 @@ public partial class SettingsWindow : Window
         _audioMixer = audioMixer;
         _processManager = processManager;
         _speechCoordinator = speechCoordinator;
+        _configStore = configStore;
+        _logger = logger;
+        _cache = cache;
+        _statsTracker = statsTracker;
+        _historyService = historyService;
+        _runtimeEnv = runtimeEnv;
         _onSave = onSave;
         _onTestSpeech = onTestSpeech;
+        _onFullFactoryReset = onFullFactoryReset;
         _onUiLanguageChanged = onUiLanguageChanged;
         _onCaptureStateChanged = onCaptureStateChanged;
 
@@ -110,9 +135,11 @@ public partial class SettingsWindow : Window
         RefreshAudioDevices();
         UpdateWorkerStatus(_processManager.CurrentStatus);
         UpdatePlayPresetButton(_speechCoordinator.IsSpeaking);
+        RefreshStatsAndSystemInfo();
 
         _processManager.StatusChanged += OnWorkerStatusChanged;
         _speechCoordinator.SpeakingStateChanged += OnSpeakingStateChanged;
+        _statsTracker.StatsChanged += OnStatsChanged;
     }
 
     public bool IsCapturingHotkey => _captureTarget != CaptureTarget.None;
@@ -156,13 +183,20 @@ public partial class SettingsWindow : Window
             new HelpEntry(2, "Settings.Tab.Hotkeys", OverlayHotkeyRow, "Help.OverlayHotkey.Title", "Help.OverlayHotkey.Body"),
             new HelpEntry(2, "Settings.Tab.Hotkeys", StopHotkeyRow, "Help.StopHotkey.Title", "Help.StopHotkey.Body"),
             new HelpEntry(2, "Settings.Tab.Hotkeys", GlobalPresetHotkeysCheck, "Help.GlobalPresets.Title", "Help.GlobalPresets.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", OverlayNoActivateCheck, "Help.OverlayNoActivate.Title", "Help.OverlayNoActivate.Body"),
+            new HelpEntry(2, "Settings.Tab.Hotkeys", AutocompleteKeyRow, "Help.Autocomplete.Title", "Help.Autocomplete.Body"),
             new HelpEntry(2, "Settings.Tab.Hotkeys", PttEnabledCheck, "Help.PttEnabled.Title", "Help.PttEnabled.Body"),
             new HelpEntry(2, "Settings.Tab.Hotkeys", PttKeyRow, "Help.PttKey.Title", "Help.PttKey.Body"),
             new HelpEntry(2, "Settings.Tab.Hotkeys", PttDelaysSection, "Help.PttDelays.Title", "Help.PttDelays.Body"),
 
             // Tab 3: Presets
             new HelpEntry(3, "Settings.Tab.Presets", PresetsEditorList, "Help.PresetsList.Title", "Help.PresetsList.Body"),
-            new HelpEntry(3, "Settings.Tab.Presets", PresetEditBorder, "Help.PresetEditor.Title", "Help.PresetEditor.Body")
+            new HelpEntry(3, "Settings.Tab.Presets", PresetEditBorder, "Help.PresetEditor.Title", "Help.PresetEditor.Body"),
+
+            // Tab 4: Stats, System Info & Reset
+            new HelpEntry(4, "Settings.Tab.System", StatsCardBorder, "Help.StatsCard.Title", "Help.StatsCard.Body"),
+            new HelpEntry(4, "Settings.Tab.System", SystemInfoBorder, "Help.SystemCard.Title", "Help.SystemCard.Body"),
+            new HelpEntry(4, "Settings.Tab.System", ResetSectionBorder, "Help.ResetCard.Title", "Help.ResetCard.Body")
         ]);
     }
 
@@ -216,6 +250,8 @@ public partial class SettingsWindow : Window
         LatencyBox.Text = settings.WasapiLatencyMs.ToString(CultureInfo.InvariantCulture);
 
         GlobalPresetHotkeysCheck.IsChecked = settings.GlobalPresetHotkeysEnabled;
+        OverlayNoActivateCheck.IsChecked = settings.OverlayNoActivateMode;
+        AutocompleteEnabledCheck.IsChecked = settings.AutocompleteEnabled;
         PttEnabledCheck.IsChecked = settings.PttEnabled;
         PttPreDelayBox.Text = settings.PttPreDelayMs.ToString(CultureInfo.InvariantCulture);
         PttPostDelayBox.Text = settings.PttPostDelayMs.ToString(CultureInfo.InvariantCulture);
@@ -250,6 +286,7 @@ public partial class SettingsWindow : Window
         UpdatePlayPresetButton(_speechCoordinator.IsSpeaking);
         RefreshAudioDevices();
         RefreshHotkeyButtonLabels();
+        RefreshStatsAndSystemInfo();
         PresetsEditorList.Items.Refresh();
 
         if (_helpOpen)
@@ -294,13 +331,27 @@ public partial class SettingsWindow : Window
         var cableDetected = render.Any(d => d.IsVirtualCable);
         if (cableDetected)
         {
-            VbCableBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(74, 222, 128));
-            VbCableStatusText.Text = LF("Settings.VbActiveStatus", _audioMixer.ActiveCableName, _audioMixer.ActiveMicName);
+            VbCableDownloadLinkBlock.Visibility = Visibility.Collapsed;
+            var (isCableDefaultMic, defaultMicName) = _audioMixer.GetWindowsDefaultCaptureStatus();
+            if (isCableDefaultMic)
+            {
+                VbCableBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+                VbCableStatusText.Text = LF("Settings.VbActiveStatus", _audioMixer.ActiveCableName, _audioMixer.ActiveMicName);
+            }
+            else
+            {
+                VbCableBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                VbCableStatusText.Text = LF(
+                    "Settings.VbNotDefaultMicStatus",
+                    _audioMixer.ActiveCableName,
+                    string.IsNullOrWhiteSpace(defaultMicName) ? "?" : defaultMicName);
+            }
         }
         else
         {
             VbCableBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
             VbCableStatusText.Text = L("Settings.VbMissingStatus");
+            VbCableDownloadLinkBlock.Visibility = Visibility.Visible;
         }
     }
 
@@ -428,6 +479,12 @@ public partial class SettingsWindow : Window
         PttKeyButton.Content = L("Settings.CaptureKeyPrompt");
     }
 
+    private void CaptureAutocompleteKey_Click(object sender, RoutedEventArgs e)
+    {
+        SetCaptureTarget(CaptureTarget.AutocompleteKey);
+        AutocompleteKeyButton.Content = L("Settings.CaptureAutocompletePrompt");
+    }
+
     private void CapturePresetHotkey_Click(object sender, RoutedEventArgs e)
     {
         if (PresetsEditorList.SelectedItem is not PresetItem) return;
@@ -496,6 +553,29 @@ public partial class SettingsWindow : Window
         var vk = KeyInterop.VirtualKeyFromKey(key);
         if (vk <= 0) return;
 
+        ApplyCapturedVirtualKey(vk);
+    }
+
+    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_captureTarget is CaptureTarget.None or CaptureTarget.AutocompleteKey) return;
+
+        var vk = e.ChangedButton switch
+        {
+            MouseButton.Middle => HotkeyBinding.VkMiddleButton,
+            MouseButton.XButton1 => HotkeyBinding.VkXButton1,
+            MouseButton.XButton2 => HotkeyBinding.VkXButton2,
+            _ => 0
+        };
+
+        if (vk <= 0) return;
+
+        e.Handled = true;
+        ApplyCapturedVirtualKey(vk);
+    }
+
+    private void ApplyCapturedVirtualKey(int vk)
+    {
         var mods = Keyboard.Modifiers;
         var alt = (mods & ModifierKeys.Alt) != 0;
         var ctrl = (mods & ModifierKeys.Control) != 0;
@@ -512,6 +592,9 @@ public partial class SettingsWindow : Window
                 break;
             case CaptureTarget.PttKey:
                 _workingSettings.PttVirtualKey = vk;
+                break;
+            case CaptureTarget.AutocompleteKey:
+                _workingSettings.AutocompleteAcceptVirtualKey = vk;
                 break;
             case CaptureTarget.PresetHotkey:
                 if (PresetsEditorList.SelectedItem is PresetItem item)
@@ -537,6 +620,7 @@ public partial class SettingsWindow : Window
         OverlayHotkeyButton.Content = _workingSettings.OverlayHotkey.DisplayText;
         StopHotkeyButton.Content = _workingSettings.StopSpeechHotkey.DisplayText;
         PttKeyButton.Content = HotkeyBinding.FormatVirtualKey(_workingSettings.PttVirtualKey);
+        AutocompleteKeyButton.Content = HotkeyBinding.FormatVirtualKey(_workingSettings.AutocompleteAcceptVirtualKey);
 
         if (PresetsEditorList.SelectedItem is PresetItem item)
         {
@@ -753,6 +837,10 @@ public partial class SettingsWindow : Window
         {
             _presetSpellCheckRenderer.Refresh();
         }
+        else if (MainTabControl.SelectedIndex == 4)
+        {
+            RefreshStatsAndSystemInfo();
+        }
 
         if (!_helpOpen || !ReferenceEquals(e.Source, MainTabControl)) return;
         var tabIdx = MainTabControl.SelectedIndex;
@@ -821,7 +909,7 @@ public partial class SettingsWindow : Window
 
         if (!string.IsNullOrWhiteSpace(phrase))
         {
-            _speechCoordinator.EnqueueSpeak(phrase);
+            _onTestSpeech(phrase);
         }
     }
 
@@ -832,7 +920,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _speechCoordinator.EnqueueSpeak(selected.Text);
+        _onTestSpeech(selected.Text);
     }
 
     private void AddPreset_Click(object sender, RoutedEventArgs e)
@@ -916,10 +1004,46 @@ public partial class SettingsWindow : Window
         result.WasapiLatencyMs = latency;
 
         result.GlobalPresetHotkeysEnabled = GlobalPresetHotkeysCheck.IsChecked == true;
+        result.OverlayNoActivateMode = OverlayNoActivateCheck.IsChecked == true;
+        result.AutocompleteEnabled = AutocompleteEnabledCheck.IsChecked == true;
         result.PttEnabled = PttEnabledCheck.IsChecked == true;
         result.PttPreDelayMs = preDelay;
         result.PttPostDelayMs = postDelay;
+
+        if (result.PttEnabled && result.PttVirtualKey > 0 && HasPttSingleKeyConflict(result, _workingPresets))
+        {
+            MessageBox.Show(
+                LF("Settings.PttConflictValidation", HotkeyBinding.FormatVirtualKey(result.PttVirtualKey)),
+                "Anti-Silence",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return false;
+        }
+
         return true;
+    }
+
+    private static bool HasPttSingleKeyConflict(AppSettings settings, IEnumerable<PresetItem> presets)
+    {
+        var pttVk = settings.PttVirtualKey;
+        if (pttVk <= 0) return false;
+
+        static bool IsSameUnmodifiedKey(HotkeyBinding? hk, int vk) =>
+            hk is { IsValid: true, Win32Modifiers: 0 } && hk.VirtualKey == vk;
+
+        if (IsSameUnmodifiedKey(settings.OverlayHotkey, pttVk) ||
+            IsSameUnmodifiedKey(settings.StopSpeechHotkey, pttVk))
+        {
+            return true;
+        }
+
+        if (settings.GlobalPresetHotkeysEnabled &&
+            presets.Any(p => !string.IsNullOrWhiteSpace(p.Text) && IsSameUnmodifiedKey(p.Hotkey, pttVk)))
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
@@ -974,10 +1098,192 @@ public partial class SettingsWindow : Window
         }
     }
 
+    // ================= Stats, System Info, Logs & Soft/Full Reset =================
+
+    private void OnStatsChanged()
+    {
+        Dispatcher.BeginInvoke(RefreshStatsAndSystemInfo);
+    }
+
+    private void RefreshStatsAndSystemInfo()
+    {
+        var stats = _statsTracker.GetSnapshot();
+
+        StatTotalPhrasesText.Text = stats.TotalPhrasesSpoken.ToString("N0", CultureInfo.CurrentCulture);
+        StatTotalCharsText.Text = stats.TotalCharactersSpoken.ToString("N0", CultureInfo.CurrentCulture);
+        StatPresetsVsCustomText.Text = $"{stats.PresetPhrasesSpoken} / {stats.CustomPhrasesSpoken}";
+        StatCacheHitsText.Text = stats.CacheHitsCount.ToString("N0", CultureInfo.CurrentCulture);
+        StatOverlayOpensText.Text = stats.OverlayOpensCount.ToString("N0", CultureInfo.CurrentCulture);
+        StatPanicStopsText.Text = stats.EmergencyStopsCount.ToString("N0", CultureInfo.CurrentCulture);
+
+        SysModeText.Text = _runtimeEnv.IsDevMode
+            ? L("Settings.Sys.ModeDev")
+            : L("Settings.Sys.ModeRelease");
+        SysCacheText.Text = LF("Settings.Sys.CacheFormat", _cache.Count, _cache.CurrentBytes / (1024.0 * 1024.0));
+        SysConfigDirText.Text = _configStore.ConfigDirectory;
+        SysWorkerDirText.Text = _processManager.TryGetWorkerDirectory() ?? L("Settings.Sys.NotFound");
+        SysLogFileText.Text = string.IsNullOrWhiteSpace(_logger.LogFilePath)
+            ? L("Settings.Sys.NotFound")
+            : _logger.LogFilePath;
+        RunSetupConsoleButton.IsEnabled = _runtimeEnv.SetupScriptPath is not null;
+    }
+
+    private void OpenConfigFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(_configStore.ConfigDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", _configStore.ConfigDirectory)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenLogFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_logger.LogFilePath)) return;
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_logger.LogsDirectory))
+            {
+                System.IO.Directory.CreateDirectory(_logger.LogsDirectory);
+            }
+
+            if (!System.IO.File.Exists(_logger.LogFilePath))
+            {
+                System.IO.File.WriteAllText(_logger.LogFilePath, string.Empty);
+            }
+
+            Process.Start(new ProcessStartInfo(_logger.LogFilePath)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenLogsFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_logger.LogsDirectory)) return;
+
+        try
+        {
+            System.IO.Directory.CreateDirectory(_logger.LogsDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", _logger.LogsDirectory)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Anti-Silence", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void RunSetupConsole_Click(object sender, RoutedEventArgs e)
+    {
+        if (_runtimeEnv.SetupScriptPath is null) return;
+
+        RunSetupConsoleButton.IsEnabled = false;
+        try
+        {
+            _logger.Info("Setup", "Interactive setup console launched from Settings.");
+            var ok = await FirstRunBootstrapper.RunInteractiveSetupConsoleAsync(_runtimeEnv);
+            if (ok)
+            {
+                var reloadedSettings = _configStore.LoadSettings();
+                var reloadedPresets = _configStore.LoadPresets(reloadedSettings.UiLanguage);
+
+                _workingSettings = reloadedSettings.Clone();
+                _workingPresets = new ObservableCollection<PresetItem>(reloadedPresets.Select(p => p.Clone()));
+
+                _suppressUiLangEvent = true;
+                UiLanguageCombo.SelectedValue = LocalizationService.NormalizeCode(_workingSettings.UiLanguage);
+                _suppressUiLangEvent = false;
+
+                _onSave(_workingSettings, reloadedPresets);
+                RefreshProviderOptions(_workingSettings.Provider);
+                LoadFromSettings(_workingSettings);
+                RefreshAudioDevices();
+            }
+
+            RefreshStatsAndSystemInfo();
+        }
+        finally
+        {
+            RunSetupConsoleButton.IsEnabled = _runtimeEnv.SetupScriptPath is not null;
+        }
+    }
+
+    private void SoftReset_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = MessageBox.Show(
+            L("Settings.Reset.SoftConfirm"),
+            "Anti-Silence",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        var preservedUiLang = LocalizationService.NormalizeCode(
+            UiLanguageCombo.SelectedValue as string ?? _workingSettings.UiLanguage);
+
+        var softSettings = new AppSettings
+        {
+            FirstRunCompleted = true,
+            UiLanguage = preservedUiLang,
+            Language = preservedUiLang,
+            Speaker = preservedUiLang == "en" ? "en_0" : "aidar",
+            LastOverlayColumn = OverlayColumn.Presets
+        };
+
+        var softPresets = PresetItem.CreateDefaults(preservedUiLang);
+        _historyService.Clear();
+
+        _workingSettings = softSettings.Clone();
+        _workingPresets = new ObservableCollection<PresetItem>(softPresets.Select(p => p.Clone()));
+
+        LoadFromSettings(_workingSettings);
+        RefreshAudioDevices();
+        RefreshStatsAndSystemInfo();
+
+        _logger.Info("Config", $"Soft reset performed (preserved language={preservedUiLang}).");
+        _onSave(softSettings, softPresets);
+
+        MessageBox.Show(
+            L("Settings.Reset.SoftDone"),
+            "Anti-Silence",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
+    private void FullReset_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = MessageBox.Show(
+            L("Settings.Reset.FullConfirm"),
+            "Anti-Silence",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        _onFullFactoryReset();
+    }
+
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         SetCaptureTarget(CaptureTarget.None);
         _processManager.StatusChanged -= OnWorkerStatusChanged;
         _speechCoordinator.SpeakingStateChanged -= OnSpeakingStateChanged;
+        _statsTracker.StatsChanged -= OnStatsChanged;
     }
 }

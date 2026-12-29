@@ -8,6 +8,10 @@ namespace GameTtsOverlay.Core.Models;
 /// </summary>
 public sealed class HotkeyBinding : IEquatable<HotkeyBinding>
 {
+    public const int VkMiddleButton = 0x04;
+    public const int VkXButton1 = 0x05;
+    public const int VkXButton2 = 0x06;
+
     public bool Alt { get; set; }
     public bool Ctrl { get; set; }
     public bool Shift { get; set; }
@@ -91,11 +95,43 @@ public sealed class HotkeyBinding : IEquatable<HotkeyBinding>
 
     public override string ToString() => DisplayText;
 
+    public static bool IsMouseVirtualKey(int vk) =>
+        vk is VkMiddleButton or VkXButton1 or VkXButton2;
+
+    /// <summary>
+    /// Returns true for Win32 virtual keys whose physical hardware scan codes carry the 0xE0 extended prefix
+    /// even when MapVirtualKeyW(..., MAPVK_VK_TO_VSC_EX) omits the 0xE0 high byte (e.g. Insert, Delete, Home,
+    /// End, PageUp, PageDown, Arrow keys, NumLock, PrintScreen, Numpad Divide, RCtrl, RAlt, Win/Apps).
+    /// Without KEYEVENTF_EXTENDEDKEY, Windows treats e.g. Insert (0x52) as Numpad 0 when NumLock is ON.
+    /// </summary>
+    public static bool IsExtendedVirtualKey(int vk) => vk is
+        0x21 or // VK_PRIOR (PageUp)
+        0x22 or // VK_NEXT (PageDown)
+        0x23 or // VK_END
+        0x24 or // VK_HOME
+        0x25 or // VK_LEFT
+        0x26 or // VK_UP
+        0x27 or // VK_RIGHT
+        0x28 or // VK_DOWN
+        0x2C or // VK_SNAPSHOT (PrintScreen)
+        0x2D or // VK_INSERT
+        0x2E or // VK_DELETE
+        0x5B or // VK_LWIN
+        0x5C or // VK_RWIN
+        0x5D or // VK_APPS
+        0x6F or // VK_DIVIDE (Numpad /)
+        0x90 or // VK_NUMLOCK
+        0xA3 or // VK_RCONTROL
+        0xA5;   // VK_RMENU (RAlt)
+
     /// <summary>
     /// Formats a Win32 virtual-key code into a human-readable key label.
     /// </summary>
     public static string FormatVirtualKey(int vk) => vk switch
     {
+        VkMiddleButton => "Mouse3 (Middle)",
+        VkXButton1 => "Mouse4 (Back)",
+        VkXButton2 => "Mouse5 (Forward)",
         >= 0x30 and <= 0x39 => ((char)vk).ToString(),
         >= 0x41 and <= 0x5A => ((char)vk).ToString(),
         >= 0x60 and <= 0x69 => $"Num {vk - 0x60}",
@@ -114,6 +150,7 @@ public sealed class HotkeyBinding : IEquatable<HotkeyBinding>
         0x26 => "Up",
         0x27 => "Right",
         0x28 => "Down",
+        0x2C => "PrintScreen",
         0x2D => "Insert",
         0x2E => "Delete",
         0x6A => "Num *",
@@ -127,6 +164,8 @@ public sealed class HotkeyBinding : IEquatable<HotkeyBinding>
         0xA3 => "RCtrl",
         0xA4 => "LAlt",
         0xA5 => "RAlt",
+        0xA6 => "BrowserBack",
+        0xA7 => "BrowserForward",
         0xBA => ";",
         0xBB => "=",
         0xBC => ",",

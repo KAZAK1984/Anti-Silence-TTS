@@ -3,197 +3,440 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{DynamicResource Loc.Overlay.WindowTitle}"
         Icon="pack://application:,,,/Assets/app.ico"
-        Width="590"
+        Width="840"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         Topmost="True"
         ShowInTaskbar="False"
+        ShowActivated="False"
         ResizeMode="NoResize"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         PreviewKeyDown="Window_PreviewKeyDown"
         Deactivated="Window_Deactivated">
 
-    <Border Margin="10"
-            CornerRadius="14"
-            Background="#E8141822"
-            BorderBrush="#554DA6FF"
-            BorderThickness="1.2">
-        <Border.Effect>
-            <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="4" Opacity="0.7" />
-        </Border.Effect>
+    <Grid Margin="10">
+        <!-- Isolated shadow border so child text stays razor-sharp -->
+        <Border CornerRadius="14"
+                Background="#EE131722"
+                IsHitTestVisible="False">
+            <Border.Effect>
+                <DropShadowEffect Color="Black" BlurRadius="22" ShadowDepth="4" Opacity="0.72" />
+            </Border.Effect>
+        </Border>
 
-        <StackPanel Margin="14,12,14,12">
-            <!-- Top status bar + Menu button -->
-            <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Border CornerRadius="14"
+                Background="#EE131722"
+                BorderBrush="#554DA6FF"
+                BorderThickness="1.2"
+                Padding="14,12,14,12">
+            <StackPanel>
+                <!-- Top status bar + Menu button -->
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#4ADE80" Margin="0,0,7,0" />
-                    <TextBlock x:Name="StatusLabel"
-                               Text="Silero • aidar • CUDA"
-                               Foreground="#C9D4E8"
-                               FontSize="12"
-                               FontWeight="SemiBold" />
-                </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#4ADE80" Margin="0,0,7,0" />
+                        <TextBlock x:Name="StatusLabel"
+                                   Text="Silero • aidar • CUDA"
+                                   Foreground="#C9D4E8"
+                                   FontSize="12"
+                                   FontWeight="SemiBold" />
+                    </StackPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="PttBadge"
-                            Background="#28384D"
-                            CornerRadius="6"
-                            Padding="7,3"
-                            Margin="0,0,6,0"
-                            VerticalAlignment="Center">
-                        <TextBlock x:Name="PttBadgeText"
-                                   Text="PTT: OFF"
-                                   Foreground="#A5B8D0"
-                                   FontSize="11" />
-                    </Border>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border x:Name="PttBadge"
+                                Background="#28384D"
+                                CornerRadius="6"
+                                Padding="7,3"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center">
+                            <TextBlock x:Name="PttBadgeText"
+                                       Text="PTT: OFF"
+                                       Foreground="#A5B8D0"
+                                       FontSize="11" />
+                        </Border>
 
-                    <Border Background="#202838"
-                            CornerRadius="6"
-                            Padding="7,3"
-                            Margin="0,0,6,0"
-                            VerticalAlignment="Center">
-                        <TextBlock Text="{DynamicResource Loc.Overlay.HotkeysHint}"
-                                   Foreground="#8D9BB5"
-                                   FontSize="11" />
-                    </Border>
+                        <Border Background="#202838"
+                                CornerRadius="6"
+                                Padding="7,3"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{DynamicResource Loc.Overlay.HotkeysHint}"
+                                       Foreground="#8D9BB5"
+                                       FontSize="11" />
+                        </Border>
 
-                    <!-- Dedicated click-only Menu button (no hotkey binding) -->
-                    <Button x:Name="OpenMenuButton"
-                            Focusable="False"
-                            Cursor="Hand"
-                            Content="{DynamicResource Loc.Overlay.MenuButton}"
-                            ToolTip="{DynamicResource Loc.Overlay.MenuTooltip}"
-                            Click="OpenMenuButton_Click">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="MenuBtnBorder"
-                                        Background="#24324A"
-                                        BorderBrush="#3E567C"
-                                        BorderThickness="1"
-                                        CornerRadius="6"
-                                        Padding="8,3">
-                                    <ContentPresenter VerticalAlignment="Center"
-                                                      HorizontalAlignment="Center"
-                                                      TextElement.Foreground="#D8E8FF"
-                                                      TextElement.FontSize="11.5"
-                                                      TextElement.FontWeight="SemiBold" />
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="MenuBtnBorder" Property="Background" Value="#2E4263" />
-                                        <Setter TargetName="MenuBtnBorder" Property="BorderBrush" Value="#60A5FA" />
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
-                </StackPanel>
-            </Grid>
-
-            <!-- Text input with bilingual RU/EN wavy red spellcheck underline (no autocorrect) -->
-            <Border Background="#FF1E2433"
-                    BorderBrush="#4DA6FF"
-                    BorderThickness="1.2"
-                    CornerRadius="9"
-                    Padding="10,7,10,9">
-                <Grid>
-                    <TextBox x:Name="InputTextBox"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Padding="0,0,0,2"
-                             Foreground="#F3F6FC"
-                             CaretBrush="#4DA6FF"
-                             FontSize="16"
-                             FontWeight="Medium"
-                             VerticalContentAlignment="Center"
-                             TextChanged="InputTextBox_TextChanged" />
-
-                    <Canvas x:Name="SpellCheckCanvas"
-                            IsHitTestVisible="False"
-                            ClipToBounds="True" />
-
-                    <TextBlock x:Name="PlaceholderText"
-                               Text="{DynamicResource Loc.Overlay.Placeholder}"
-                               Foreground="#6E7D96"
-                               FontSize="15"
-                               VerticalAlignment="Center"
-                               IsHitTestVisible="False" />
-                </Grid>
-            </Border>
-
-            <!-- Filtered presets list -->
-            <ListBox x:Name="PresetsList"
-                     Margin="0,8,0,0"
-                     MaxHeight="305"
-                     Background="Transparent"
-                     BorderThickness="0"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     MouseDoubleClick="PresetsList_MouseDoubleClick"
-                     SelectionChanged="PresetsList_SelectionChanged">
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="Padding" Value="8,6" />
-                        <Setter Property="Margin" Value="0,2" />
-                        <Setter Property="Foreground" Value="#E2E8F0" />
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="ItemBorder"
-                                            Background="Transparent"
-                                            CornerRadius="7"
-                                            Padding="{TemplateBinding Padding}">
-                                        <ContentPresenter />
+                        <!-- Dedicated click-only Menu button -->
+                        <Button x:Name="OpenMenuButton"
+                                Focusable="False"
+                                Cursor="Hand"
+                                Content="{DynamicResource Loc.Overlay.MenuButton}"
+                                ToolTip="{DynamicResource Loc.Overlay.MenuTooltip}"
+                                Click="OpenMenuButton_Click">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="MenuBtnBorder"
+                                            Background="#24324A"
+                                            BorderBrush="#3E567C"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="8,3">
+                                        <ContentPresenter VerticalAlignment="Center"
+                                                          HorizontalAlignment="Center"
+                                                          TextElement.Foreground="#D8E8FF"
+                                                          TextElement.FontSize="11.5"
+                                                          TextElement.FontWeight="SemiBold" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="ItemBorder" Property="Background" Value="#253147" />
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="ItemBorder" Property="Background" Value="#334DA6FF" />
+                                            <Setter TargetName="MenuBtnBorder" Property="Background" Value="#2E4263" />
+                                            <Setter TargetName="MenuBtnBorder" Property="BorderBrush" Value="#60A5FA" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
+                            </Button.Template>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Text input with bilingual RU/EN wavy red spellcheck underline (no autocorrect) -->
+                <Border Background="#FF1E2433"
+                        BorderBrush="#4DA6FF"
+                        BorderThickness="1.2"
+                        CornerRadius="9"
+                        Padding="10,7,10,9">
+                    <Grid>
+                        <TextBox x:Name="InputTextBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0,0,0,2"
+                                 Foreground="#F3F6FC"
+                                 CaretBrush="#4DA6FF"
+                                 FontSize="16"
+                                 FontWeight="Medium"
+                                 VerticalContentAlignment="Center"
+                                 PreviewMouseLeftButtonDown="InputTextBox_PreviewMouseLeftButtonDown"
+                                 SelectionChanged="InputTextBox_SelectionChanged"
+                                 TextChanged="InputTextBox_TextChanged" />
+
+                        <Canvas x:Name="GhostCanvas"
+                                IsHitTestVisible="False"
+                                ClipToBounds="True">
+                            <TextBlock x:Name="GhostSuggestionText"
+                                       Foreground="#6B7F9E"
+                                       FontFamily="{Binding FontFamily, ElementName=InputTextBox}"
+                                       FontSize="16"
+                                       FontWeight="Medium"
+                                       Visibility="Collapsed" />
+                        </Canvas>
+
+                        <Canvas x:Name="SpellCheckCanvas"
+                                IsHitTestVisible="False"
+                                ClipToBounds="True" />
+
+                        <Canvas x:Name="CaretCanvas"
+                                IsHitTestVisible="False"
+                                ClipToBounds="True">
+                            <Rectangle x:Name="VirtualCaret"
+                                       Width="1.8"
+                                       Height="20"
+                                       Fill="#4DA6FF"
+                                       Visibility="Collapsed" />
+                        </Canvas>
+
+                        <TextBlock x:Name="PlaceholderText"
+                                   Text="{DynamicResource Loc.Overlay.Placeholder}"
+                                   Foreground="#6E7D96"
+                                   FontSize="15"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False" />
+                    </Grid>
+                </Border>
+
+                <!-- Two side-by-side columns: Quick Presets (Left) & Recent Phrases History (Right) -->
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Column 0: Quick Presets (single selection, word-wrapped) -->
+                    <Border x:Name="PresetsColumnBorder"
+                            Grid.Column="0"
+                            CornerRadius="10"
+                            BorderThickness="1.2"
+                            Background="#212B40"
+                            BorderBrush="#784DA6FF"
+                            PreviewMouseLeftButtonDown="PresetsColumn_PreviewMouseLeftButtonDown">
                         <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Border Background="#263146"
-                                    CornerRadius="5"
-                                    Padding="6,2"
-                                    Margin="0,0,10,0"
-                                    MinWidth="54"
-                                    HorizontalAlignment="Left">
-                                <TextBlock Text="{Binding HotkeyDisplay}"
-                                           Foreground="#7CC4FF"
-                                           FontSize="11"
-                                           FontWeight="SemiBold"
-                                           HorizontalAlignment="Center" />
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border x:Name="PresetsHeaderBorder"
+                                    CornerRadius="9,9,0,0"
+                                    Background="#2A3854"
+                                    Padding="10,6"
+                                    Cursor="Hand">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="PresetsHeaderText"
+                                               Text="{DynamicResource Loc.Overlay.PresetsColumnTitle}"
+                                               Foreground="#F8FAFC"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="←"
+                                               Foreground="#7CC4FF"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               VerticalAlignment="Center" />
+                                </Grid>
                             </Border>
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding Text}"
-                                       Foreground="#F1F5F9"
-                                       FontSize="13.5"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
+
+                            <Grid Grid.Row="1" Margin="5,4,5,6">
+                                <ListBox x:Name="PresetsList"
+                                         MaxHeight="315"
+                                         SelectionMode="Single"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         MouseDoubleClick="PresetsList_MouseDoubleClick"
+                                         SelectionChanged="PresetsList_SelectionChanged">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Padding" Value="7,6" />
+                                            <Setter Property="Margin" Value="0,1.5" />
+                                            <Setter Property="Foreground" Value="#E2E8F0" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="ItemBorder"
+                                                                Background="Transparent"
+                                                                BorderBrush="Transparent"
+                                                                BorderThickness="1"
+                                                                CornerRadius="7"
+                                                                Padding="{TemplateBinding Padding}">
+                                                            <ContentPresenter HorizontalAlignment="Stretch" />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="ItemBorder" Property="Background" Value="#27344D" />
+                                                            </Trigger>
+                                                            <Trigger Property="IsSelected" Value="True">
+                                                                <Setter TargetName="ItemBorder" Property="Background" Value="#3B4DA6FF" />
+                                                                <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#8860A5FA" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Background="#263146"
+                                                        CornerRadius="5"
+                                                        Padding="6,2"
+                                                        Margin="0,1,9,0"
+                                                        MinWidth="52"
+                                                        VerticalAlignment="Top"
+                                                        HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding HotkeyDisplay}"
+                                                               Foreground="#7CC4FF"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               HorizontalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Text}"
+                                                           Foreground="#F1F5F9"
+                                                           FontSize="13.5"
+                                                           TextWrapping="Wrap"
+                                                           LineHeight="18"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <TextBlock x:Name="PresetsEmptyText"
+                                           Visibility="Collapsed"
+                                           Text="{DynamicResource Loc.Overlay.PresetsEmpty}"
+                                           Foreground="#64748B"
+                                           FontSize="12.5"
+                                           Margin="8,14"
+                                           HorizontalAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </Grid>
                         </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-        </StackPanel>
-    </Border>
+                    </Border>
+
+                    <!-- Column 1: Recent Phrases History (max 10, Explorer Ctrl/Shift multi-select, x2..xN badges) -->
+                    <Border x:Name="HistoryColumnBorder"
+                            Grid.Column="2"
+                            CornerRadius="10"
+                            BorderThickness="1.2"
+                            Background="#151A26"
+                            BorderBrush="#273246"
+                            PreviewMouseLeftButtonDown="HistoryColumn_PreviewMouseLeftButtonDown">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border x:Name="HistoryHeaderBorder"
+                                    CornerRadius="9,9,0,0"
+                                    Background="#1A2232"
+                                    Padding="10,6"
+                                    Cursor="Hand">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="HistoryHeaderText"
+                                               Text="{DynamicResource Loc.Overlay.HistoryColumnTitle}"
+                                               Foreground="#8A9BB5"
+                                               FontSize="12.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <Border x:Name="HistoryMultiBadge"
+                                            Grid.Column="1"
+                                            Visibility="Collapsed"
+                                            Background="#0369A1"
+                                            CornerRadius="4"
+                                            Padding="6,1"
+                                            Margin="6,0,6,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock x:Name="HistoryMultiBadgeText"
+                                                   Text="2"
+                                                   Foreground="#F0F9FF"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
+                                    <TextBlock Grid.Column="2"
+                                               Text="→"
+                                               Foreground="#7CC4FF"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+
+                            <Grid Grid.Row="1" Margin="5,4,5,6">
+                                <ScrollViewer x:Name="HistoryScrollViewer"
+                                              MaxHeight="315"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl x:Name="HistoryItemsControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Tag="{Binding Index}"
+                                                        Background="{Binding RowBackground}"
+                                                        BorderBrush="{Binding RowBorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="7"
+                                                        Padding="8,6"
+                                                        Margin="0,1.5"
+                                                        Cursor="Hand"
+                                                        MouseLeftButtonDown="HistoryRow_MouseLeftButtonDown">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <!-- Selection playback order badge (#1, #2, ...) shown when 2+ items are selected -->
+                                                        <Border Grid.Column="0"
+                                                                Visibility="{Binding OrderBadgeVisibility}"
+                                                                Background="#0284C7"
+                                                                CornerRadius="4"
+                                                                Padding="5,1"
+                                                                MinWidth="22"
+                                                                Margin="0,1,8,0"
+                                                                VerticalAlignment="Top">
+                                                            <TextBlock Text="{Binding OrderBadgeText}"
+                                                                       Foreground="#FFFFFF"
+                                                                       FontSize="11"
+                                                                       FontWeight="Bold"
+                                                                       HorizontalAlignment="Center" />
+                                                        </Border>
+
+                                                        <!-- Word-wrapped recent phrase -->
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding Text}"
+                                                                   Foreground="#F1F5F9"
+                                                                   FontSize="13.5"
+                                                                   TextWrapping="Wrap"
+                                                                   LineHeight="18"
+                                                                   VerticalAlignment="Center" />
+
+                                                        <!-- Repeat streak marker (x2, x3, ..., x19) -->
+                                                        <Border Grid.Column="2"
+                                                                Visibility="{Binding RepeatBadgeVisibility}"
+                                                                Background="#28354E"
+                                                                BorderBrush="#3B5178"
+                                                                BorderThickness="1"
+                                                                CornerRadius="5"
+                                                                Padding="6,1.5"
+                                                                Margin="8,1,0,0"
+                                                                VerticalAlignment="Top">
+                                                            <TextBlock Text="{Binding RepeatBadgeText}"
+                                                                       Foreground="#93C5FD"
+                                                                       FontSize="11.5"
+                                                                       FontWeight="SemiBold" />
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <TextBlock x:Name="HistoryEmptyText"
+                                           Visibility="Visible"
+                                           Text="{DynamicResource Loc.Overlay.HistoryEmpty}"
+                                           Foreground="#64748B"
+                                           FontSize="12.5"
+                                           Margin="10,16"
+                                           HorizontalAlignment="Center"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Subtle bottom hint for History multi-select -->
+                <TextBlock x:Name="BottomHintText"
+                           Text="{DynamicResource Loc.Overlay.BottomHint}"
+                           Foreground="#6E7F99"
+                           FontSize="11"
+                           Margin="2,6,2,0"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </Window>

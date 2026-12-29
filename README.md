@@ -16,19 +16,20 @@ A lightweight Windows desktop application (**C# / .NET 10 / WPF**) for offline t
 
 ## Features
 
-- **Borderless In-Game Overlay (`Alt + T`):** translucent `Topmost` bar that captures your active game window (`GetForegroundWindow`) and restores focus immediately (`SetForegroundWindow`) upon submitting a phrase or pressing `Esc` — *Borderless Windowed* games never minimize.
-- **Global Quick Presets (`Alt + 1..9`):** trigger callouts inside the overlay or **globally mid-game without even opening the overlay** (all bindings are customizable). In the Settings Presets tab, double-click a phrase or click **`▶ Play` / `■ Stop`** to preview or immediately abort speech.
+- **Borderless Two-Column In-Game Overlay (`Alt + T`) with No-Activate Mode:** translucent `Topmost` bar with side-by-side **Quick Phrases** (word-wrapped) and **Recent Phrases** (last 10 custom phrases sorted strictly by recency, deduplicated with `x2..xN` badges, `←`/`→` column switching, and Windows Explorer-style `Ctrl`/`Shift` multi-select playback queue). Enabled by default, **No-Activate mode** (`WS_EX_NOACTIVATE` + temporary `WH_KEYBOARD_LL` while open) keeps Source 2 / SDL games (*Deadlock*, *CS2*) from minimizing on focus loss while preserving native RU/EN layout switching and clean release of held game keys.
+- **Smart Inline Ghost-T9 Autocomplete (`Tab`) & Bilingual RU + EN Spellcheck:** gray inline word completions from the 2nd letter with case preservation and proper `ё` (built-in 4,200+ RU/EN/gaming frequency dictionary + automatic learning of frequent words after ≥ 2 uses in `configs/user_vocab.json`, which also whitelists learned slang from red spellcheck underlines). Pressing `Tab` (rebindable) inserts the word with a trailing space, or switches overlay columns when no suggestion is active.
+- **Global Quick Presets (`Alt + 1..9`) & Side Mouse Buttons (`Mouse4` / `Mouse5` / `Mouse3`):** trigger callouts inside the overlay or **globally mid-game without even opening the overlay** (bind any keyboard shortcut or mouse side buttons for hotkeys and PTT). In the Settings Presets tab, double-click a phrase or click **`▶ Play` / `■ Stop`** to preview or immediately abort speech.
 - **Direct Settings Button (`⚙ Menu`):** jump straight into Settings from the overlay header without needing a dedicated hotkey.
 - **Emergency Stop (`Alt + X`):** instantly cuts off active speech, clears the queue, and safely releases the Push-to-Talk key.
-- **Push-to-Talk (PTT) Automation:** holds and releases your in-game PTT key using WinAPI `SendInput` with hardware scan codes (`KEYEVENTF_SCANCODE`), configurable `PreDelayMs` / `PostDelayMs`, and guaranteed key release (`try/finally` + `ProcessExit`).
-- **Virtual Microphone Routing via `VB-CABLE` (`NAudio` WASAPI Shared Mode):** mixes your physical mic (*Mic Passthrough*) with TTS output into `CABLE Input` (`20–40 ms` latency), plus optional headphone playback (*Self-Monitor*) with independent volume sliders.
+- **Push-to-Talk (PTT) Automation:** holds and releases your in-game PTT key or mouse side button using WinAPI `SendInput` with proper hardware & extended scan codes (`Insert`, `Delete`, arrows, `Mouse4`/`Mouse5`), configurable `PreDelayMs` / `PostDelayMs`, conflict protection against self-looping single-key hotkeys, and guaranteed key release (`try/finally` + `ProcessExit`).
+- **Virtual Microphone Routing via `VB-CABLE` (`NAudio` WASAPI Shared Mode):** mixes your physical mic (*Mic Passthrough*) with TTS output into `CABLE Input` (`20–40 ms` latency), plus optional headphone playback (*Self-Monitor*) with independent volume sliders and an automatic warning if Windows' default recording microphone is not set to `CABLE Output`.
 - **100% Offline Neural TTS (`SileroSidecarTtsProvider`):**
   - **English (`v3_en.pt`):** speakers `en_0`..`en_117`.
   - **Russian (`v5_ru.pt`):** 5 base voices (`aidar`, `eugene`, `baya`, `kseniya`, `xenia`) + 5 SSML prosody profiles (`aidar_bass`, `eugene_fast`, `robot`, `xenia_fast`, `baya_soft`).
-  - Built-in `RussianTextNormalizer` (numbers to words, gaming slang, transliteration) and an in-memory LRU cache (`TtsLruCache`) for 0 ms latency on repeated phrases and presets.
-- **Bilingual RU + EN Spellcheck Without Autocorrect:** highlights typos with a red wavy underline (supporting gaming callouts and mixed-layout detection) while never altering your text.
+  - Built-in `RussianTextNormalizer` + offline **`pymorphy3`** morphology in `worker/ru_morphology.py`: gender & case numeral agreement (`2 лопаты → две лопаты`, `у 2 лопат → у двух лопат`), unambiguous `ё` restoration (without corrupting homographs like `все`/`всё`), glued letter-digit splitting & Russian consonant-only acronym expansion (`пд2 → пэдэ два`, `кс2 → каэс два`, `дс → дээс`, `ммр → эмэмэр`), transliteration, and an in-memory LRU cache (`TtsLruCache`) for 0 ms latency on repeated phrases and presets.
 - **Interactive `? Help` Spotlight (`F1`):** dims the Settings window with a spotlight cutout around each field, clickable numbered pins, and guided callout cards.
-- **Bilingual UI (`EN / RU`):** selected during initial setup in `setup.bat` (also configuring default TTS model and starter presets) and switchable live at any time in Settings.
+- **Usage Stats, System Info, Logs & Dual-Mode Reset:** dedicated **Stats & Reset** tab displaying usage counters (`configs/stats.json`), active mode (*Dev* vs *Standalone Release*), RAM cache size, `configs/` folder and clickable `logs/anti-silence.log` (logging only meaningful events: model calls, worker lifecycle, parameter diffs, errors), **Soft Reset** (restores controls, presets, and history while keeping your language, stats, and learned vocabulary), and **Full Reset** (wipes everything and restarts into first-run console setup).
+- **Bilingual UI (`EN / RU`) & Automatic First-Run Console:** on first launch (`firstRunCompleted: false`), `GameTtsOverlay.exe` automatically opens the interactive setup console (adapting to Standalone Release vs Dev mode next to `Anti-Silence.slnx`) to choose your language, verify Python/CUDA/VB-CABLE, and download the selected Silero model. Language can also be switched live at any time in Settings.
 
 ## Requirements
 
@@ -43,10 +44,10 @@ A lightweight Windows desktop application (**C# / .NET 10 / WPF**) for offline t
 ### Option 1: Prebuilt Release from GitHub Releases (No .NET SDK Required)
 1. Download the release archive from the **Releases** tab and extract it.
 2. Install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (reboot your PC afterward) and set **`CABLE Output`** as your default recording device in Windows Sound settings.
-3. Make sure **Python 3.10–3.12** is installed, then double-click **[setup.bat](setup.bat)**:
-   - choose your language (`[1] Русский (RU)` or `[2] English (ENG)`);
-   - `setup.ps1` automatically detects the prebuilt release (skipping `.NET SDK` checks and compilation), creates `worker/.venv`, installs PyTorch (`cu128`), downloads the selected offline Silero model, saves initial settings/presets, and creates the **`Anti-Silence.lnk`** shortcut.
-4. Launch the app using **`Anti-Silence.lnk`**.
+3. Make sure **Python 3.10–3.12** is installed, then launch **`GameTtsOverlay.exe`** directly (or double-click **[setup.bat](setup.bat)**):
+   - on first launch, the interactive setup console opens automatically so you can choose your language (`[1] Русский (RU)` or `[2] English (ENG)`);
+   - `setup.ps1` detects Standalone Release mode (skipping `.NET SDK` checks and compilation), creates `worker/.venv`, installs PyTorch (`cu128`), `numpy`, `scipy`, and `pymorphy3`, downloads the selected offline Silero model, saves initial settings/presets (`configs/appsettings.json` with `firstRunCompleted: true`), and creates the **`Anti-Silence.lnk`** shortcut.
+4. Afterward, launch the app anytime via **`GameTtsOverlay.exe`** or **`Anti-Silence.lnk`**.
 
 ### Option 2: Build from Source (For Developers)
 1. Clone the repository or download the source ZIP.
@@ -76,16 +77,19 @@ If you use **NVIDIA Broadcast** (or similar noise-cancellation software), select
 | Toggle in-game overlay | `Alt + T` |
 | Emergency stop speech & clear queue | `Alt + X` |
 | Quick presets (in overlay and globally in-game) | `Alt + 1` .. `Alt + 9` |
-| Speak typed phrase / selected preset | `Enter` |
-| Close overlay & restore game focus | `Esc` |
+| Accept Ghost-T9 suggestion / switch overlay columns | `Tab` |
+| Switch between Quick Phrases & Recent Phrases | `←` / `→` *(or `Alt + ←/→` while typing)* |
+| Multi-select playback queue in Recent Phrases | `Ctrl` / `Shift + Click` or `Shift + ↑/↓` |
+| Speak typed phrase / selected preset / selected queue | `Enter` |
+| Close overlay | `Esc` |
 | Interactive visual help in Settings | `F1` |
 
-All hotkeys, presets, WASAPI devices, volumes, latency, and Push-to-Talk timings can be configured in Settings (**Right-click tray icon → Settings...** or click **`⚙ Menu`** in the overlay). Pop-out toast notifications appear on startup and when closing Settings to remind you where to find Settings and that closing Settings keeps the app running in the tray; to quit completely, **Right-click the tray icon → Exit**. Run **[reset-settings.bat](reset-settings.bat)** at any time to restore factory defaults.
+All hotkeys, presets, Ghost-T9, No-Activate mode, WASAPI devices, volumes, latency, and Push-to-Talk timings can be configured in Settings (**Right-click tray icon → Settings...** or click **`⚙ Menu`** in the overlay). Pop-out toast notifications appear on startup and when closing Settings to remind you where to find Settings and that closing Settings keeps the app running in the tray; to quit completely, **Right-click the tray icon → Exit**. Use the **Stats & Reset** tab in Settings at any time for a **Soft Reset** (controls, presets & history, keeping language, stats & learned vocabulary) or **Full Reset**.
 
 ## Project Structure
 
-- `src/GameTtsOverlay.Core/` — configuration models, `ITtsProvider`, `RussianTextNormalizer`, `TtsLruCache`, `LocalizationService`, `JsonConfigStore`.
-- `src/GameTtsOverlay.Infrastructure/` — `AudioMixerService` (`NAudio` WASAPI), `PttController` (`SendInput` ScanCode), `GlobalHotkeyService`, `WindowFocusService`, `BilingualSpellCheckService`, `SileroProcessManager` (+ Windows Job Object), TTS providers (`SileroSidecarTtsProvider` + `SapiTtsProvider` and `PiperOnnxTtsProvider` stubs for future expansion).
-- `src/GameTtsOverlay.App/` — WPF app (system tray, `OverlayWindow`, `SettingsWindow`, `TrayHintToastWindow`, `Locales/en.json`, `Locales/ru.json`, `appsettings.json`, `presets.json`).
-- `worker/` — `silero_worker.py` (stdlib `http.server` + `torch`), `requirements.txt`, offline `.pt` models in `worker/models/`.
-- `tests/GameTtsOverlay.Tests/` — unit and integration tests covering text normalization, LRU cache, localization, spellchecking, Win32 `SendInput` struct sizes, WASAPI mixer playback, live GPU WAV synthesis, and zero `python.exe` process leaks.
+- `src/GameTtsOverlay.Core/` — configuration models, `ITtsProvider`, `RussianTextNormalizer`, `SmartAutocompleteService` (+ embedded `ru_en_freq.txt`), `UserVocabularyService`, `PhraseHistoryService`, `HistoryMultiSelectModel`, `TtsLruCache`, `LocalizationService`, `JsonConfigStore`, `StatsTrackerService`, `FileAppLogger`.
+- `src/GameTtsOverlay.Infrastructure/` — `AudioMixerService` (`NAudio` WASAPI + default mic check), `PttController` (`SendInput` extended ScanCode + Mouse), `GlobalHotkeyService` (`RegisterHotKey` + `WH_MOUSE_LL`), `OverlayKeyboardHookService` (`WH_KEYBOARD_LL` for No-Activate mode), `WindowFocusService`, `BilingualSpellCheckService`, `SileroProcessManager` (+ Windows Job Object), TTS providers (`SileroSidecarTtsProvider` + `SapiTtsProvider` and `PiperOnnxTtsProvider` stubs for future expansion).
+- `src/GameTtsOverlay.App/` — WPF app (system tray, `FirstRunBootstrapper`, `OverlayWindow` with No-Activate & Ghost-T9, `SettingsWindow`, `TrayHintToastWindow`, `Locales/en.json`, `Locales/ru.json`, `configs/appsettings.json`, `configs/presets.json`, `configs/history.json`, `configs/user_vocab.json`, `configs/stats.json`, `logs/anti-silence.log`).
+- `worker/` — `silero_worker.py` (stdlib `http.server` + `torch`), `ru_morphology.py` (`pymorphy3`), `requirements.txt`, offline `.pt` models in `worker/models/`.
+- `tests/GameTtsOverlay.Tests/` — 68 unit and integration tests covering text normalization & consonant acronyms, Ghost-T9 autocomplete & user vocabulary learning, phrase history & Explorer multi-select, LRU cache, localization parity, spellchecking, Win32 `SendInput` extended scan codes (`Insert` vs `Num 0`) & mouse packets, WASAPI mixer playback, live GPU WAV synthesis, and zero `python.exe` process leaks.

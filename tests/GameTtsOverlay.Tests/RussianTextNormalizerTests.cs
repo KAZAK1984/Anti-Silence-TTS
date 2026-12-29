@@ -32,7 +32,7 @@ public class RussianTextNormalizerTests
     public void Normalize_ConvertsDecimalsAndSymbols()
     {
         var result = RussianTextNormalizer.Normalize("урон +2.5, хп 100%");
-        Assert.Equal("урон плюс два и пять, хп сто процент", result);
+        Assert.Equal("урон плюс два и пять, хэпэ сто процент", result);
     }
 
     [Fact]

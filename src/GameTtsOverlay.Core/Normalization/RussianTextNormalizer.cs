@@ -35,12 +35,26 @@ public static partial class RussianTextNormalizer
         ["hp"] = "хэпэ",
         ["mp"] = "эмпэ",
         ["cd"] = "кадэ",
+        ["kd"] = "кадэ",
         ["afk"] = "афк",
+        ["brb"] = "бээрбэ",
         ["ez"] = "изи",
         ["nt"] = "найс трай",
         ["ns"] = "найс шот",
         ["gj"] = "хорош",
         ["nice"] = "найс",
+        ["cs"] = "каэс",
+        ["pd"] = "пэдэ",
+        ["ds"] = "дээс",
+        ["bf"] = "бээф",
+        ["mmr"] = "эмэмэр",
+        ["rpg"] = "эрпэгэ",
+        ["lvl"] = "левел",
+        ["xp"] = "экспа",
+        ["wtf"] = "вэтээф",
+        ["btw"] = "бэтэвэ",
+        ["omg"] = "оэмгэ",
+        ["lfg"] = "элэфгэ",
         ["smoke"] = "смок",
         ["flash"] = "флэш",
         ["molotov"] = "молотов",
@@ -188,6 +202,57 @@ public static partial class RussianTextNormalizer
         "", "сто", "двести", "триста", "четыреста", "пятьсот", "шестьсот", "семьсот", "восемьсот", "девятьсот"
     ];
 
+    private static readonly Dictionary<string, string> ConsonantAcronymOverrides = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["хп"] = "хэпэ",
+        ["лвл"] = "левел",
+        ["кд"] = "кадэ",
+        ["кт"] = "катэ",
+        ["тт"] = "тэтэ",
+        ["тп"] = "тэпэ",
+        ["гг"] = "гэгэ",
+        ["вп"] = "вэпэ",
+        ["дпс"] = "дэпээс",
+        ["фпс"] = "эфпээс",
+        ["хз"] = "хазэ"
+    };
+
+    private static readonly HashSet<string> ConsonantInterjections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "хм", "гм", "тс", "тсс", "тссс", "бр", "брр", "бррр", "пф", "пфф", "пффф", "кхм", "шш", "шшш", "гмгм"
+    };
+
+    private static readonly Dictionary<char, string> RussianConsonantLetterNames = new()
+    {
+        ['б'] = "бэ",
+        ['в'] = "вэ",
+        ['г'] = "гэ",
+        ['д'] = "дэ",
+        ['ж'] = "жэ",
+        ['з'] = "зэ",
+        ['й'] = "йот",
+        ['к'] = "ка",
+        ['л'] = "эл",
+        ['м'] = "эм",
+        ['н'] = "эн",
+        ['п'] = "пэ",
+        ['р'] = "эр",
+        ['с'] = "эс",
+        ['т'] = "тэ",
+        ['ф'] = "эф",
+        ['х'] = "ха",
+        ['ц'] = "цэ",
+        ['ч'] = "че",
+        ['ш'] = "ша",
+        ['щ'] = "ща"
+    };
+
+    [GeneratedRegex(@"(?<=[\p{L}])(?=\d)|(?<=\d)(?=[\p{L}])", RegexOptions.Compiled)]
+    private static partial Regex LetterDigitBoundaryRegex();
+
+    [GeneratedRegex(@"(?<![а-яА-ЯёЁ])[бвгджзйклмнпрстфхцчшщБВГДЖЗЙКЛМНПРСТФХЦЧШЩ]{2,5}(?![а-яА-ЯёЁ])", RegexOptions.Compiled)]
+    private static partial Regex ConsonantAcronymRegex();
+
     [GeneratedRegex(@"(?<!\w)-?\d+(?:[.,]\d+)?", RegexOptions.Compiled)]
     private static partial Regex NumberRegex();
 
@@ -197,6 +262,9 @@ public static partial class RussianTextNormalizer
     [GeneratedRegex(@"[^а-яА-ЯёЁ\s.,!?\-:;]", RegexOptions.Compiled)]
     private static partial Regex UnsupportedCharsRegex();
 
+    [GeneratedRegex(@"[^а-яА-ЯёЁ0-9\s.,!?\-:;]", RegexOptions.Compiled)]
+    private static partial Regex UnsupportedCharsKeepDigitsRegex();
+
     [GeneratedRegex(@"\s{2,}", RegexOptions.Compiled)]
     private static partial Regex MultiWhitespaceRegex();
 
@@ -205,8 +273,12 @@ public static partial class RussianTextNormalizer
 
     /// <summary>
     /// Normalizes Russian gaming text for Silero TTS.
+    /// Pass convertNumbers=false when delegating grammatical numeral agreement and ё-restoration
+    /// to the Python pymorphy3 worker.
     /// </summary>
-    public static string Normalize(string input)
+    public static string Normalize(string input) => Normalize(input, convertNumbers: true);
+
+    public static string Normalize(string input, bool convertNumbers)
     {
         if (string.IsNullOrWhiteSpace(input))
         {
@@ -223,8 +295,14 @@ public static partial class RussianTextNormalizer
             .Replace("—", "-", StringComparison.Ordinal)
             .Replace("–", "-", StringComparison.Ordinal);
 
-        // 1. Convert numbers (integers, negative integers, decimals) to Russian words.
-        text = NumberRegex().Replace(text, match => ConvertNumericToken(match.Value));
+        // 0. Split glued letter-digit tokens ("пд2" -> "пд 2", "кс2" -> "кс 2", "2в1" -> "2 в 1").
+        text = LetterDigitBoundaryRegex().Replace(text, " ");
+
+        // 1. Convert numbers (integers, negative integers, decimals) to Russian words unless deferred to pymorphy3.
+        if (convertNumbers)
+        {
+            text = NumberRegex().Replace(text, match => ConvertNumericToken(match.Value));
+        }
 
         // 2. Replace Latin tokens using the gaming dictionary or phonetic transliteration.
         text = LatinWordRegex().Replace(text, match =>
@@ -238,12 +316,55 @@ public static partial class RussianTextNormalizer
             return TransliterateLatin(token);
         });
 
-        // 3. Remove unsupported symbols that Silero silently drops or chokes on.
-        text = UnsupportedCharsRegex().Replace(text, " ");
+        // 3. Expand Russian consonant-only acronyms (2..5 letters like "пд" -> "пэдэ", "кс" -> "каэс", "дс" -> "дээс").
+        text = ExpandConsonantAcronyms(text);
+
+        // 4. Remove unsupported symbols that Silero silently drops or chokes on.
+        text = convertNumbers
+            ? UnsupportedCharsRegex().Replace(text, " ")
+            : UnsupportedCharsKeepDigitsRegex().Replace(text, " ");
         text = DuplicatePunctuationRegex().Replace(text, "$1");
         text = MultiWhitespaceRegex().Replace(text, " ").Trim();
 
         return text;
+    }
+
+    /// <summary>
+    /// Expands 2..5 letter Russian consonant-only abbreviations using authentic Russian letter names
+    /// ("пд" -> "пэдэ", "кс" -> "каэс", "дс" -> "дээс", "ммр" -> "эмэмэр") while leaving
+    /// single-letter prepositions ("в", "с", "к") and interjections ("хм", "тсс", "брр") untouched.
+    /// </summary>
+    public static string ExpandConsonantAcronyms(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return input;
+        }
+
+        return ConsonantAcronymRegex().Replace(input, match =>
+        {
+            var token = match.Value;
+            if (ConsonantInterjections.Contains(token))
+            {
+                return token;
+            }
+
+            if (ConsonantAcronymOverrides.TryGetValue(token, out var special))
+            {
+                return special;
+            }
+
+            var sb = new StringBuilder(token.Length * 3);
+            foreach (var ch in token.ToLowerInvariant())
+            {
+                if (RussianConsonantLetterNames.TryGetValue(ch, out var syllable))
+                {
+                    sb.Append(syllable);
+                }
+            }
+
+            return sb.Length > 0 ? sb.ToString() : token;
+        });
     }
 
     /// <summary>

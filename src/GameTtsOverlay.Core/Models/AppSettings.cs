@@ -5,7 +5,8 @@ namespace GameTtsOverlay.Core.Models;
 /// </summary>
 public sealed class AppSettings
 {
-    // UI Language ("ru" or "en")
+    // First-run setup flag & UI Language ("ru" or "en")
+    public bool FirstRunCompleted { get; set; }
     public string UiLanguage { get; set; } = "ru";
 
     // TTS Provider & Silero Sidecar
@@ -23,10 +24,14 @@ public sealed class AppSettings
     public int CacheMaxItems { get; set; } = 128;
     public int CacheMaxMegabytes { get; set; } = 64;
 
-    // Global Hotkeys
+    // Global Hotkeys & Overlay state
     public HotkeyBinding OverlayHotkey { get; set; } = new('T', alt: true);
     public HotkeyBinding StopSpeechHotkey { get; set; } = new('X', alt: true);
     public bool GlobalPresetHotkeysEnabled { get; set; } = true;
+    public bool OverlayNoActivateMode { get; set; } = true;
+    public bool AutocompleteEnabled { get; set; } = true;
+    public int AutocompleteAcceptVirtualKey { get; set; } = 0x09; // Tab
+    public OverlayColumn LastOverlayColumn { get; set; } = OverlayColumn.Presets;
 
     // Push-to-Talk
     public bool PttEnabled { get; set; }
@@ -47,6 +52,7 @@ public sealed class AppSettings
 
     public AppSettings Clone() => new()
     {
+        FirstRunCompleted = FirstRunCompleted,
         UiLanguage = UiLanguage,
         Provider = Provider,
         Language = Language,
@@ -62,6 +68,10 @@ public sealed class AppSettings
         OverlayHotkey = OverlayHotkey.Clone(),
         StopSpeechHotkey = StopSpeechHotkey.Clone(),
         GlobalPresetHotkeysEnabled = GlobalPresetHotkeysEnabled,
+        OverlayNoActivateMode = OverlayNoActivateMode,
+        AutocompleteEnabled = AutocompleteEnabled,
+        AutocompleteAcceptVirtualKey = AutocompleteAcceptVirtualKey,
+        LastOverlayColumn = LastOverlayColumn,
         PttEnabled = PttEnabled,
         PttVirtualKey = PttVirtualKey,
         PttPreDelayMs = PttPreDelayMs,
